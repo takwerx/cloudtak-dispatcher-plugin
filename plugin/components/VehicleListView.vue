@@ -1,74 +1,8 @@
 <template>
     <div class='d-flex flex-column h-100 overflow-hidden'>
-        <!-- ── Standalone mode: connected contacts ─────────────────────────── -->
-        <template v-if='serverMode === "standalone"'>
-            <div class='d-flex align-items-center px-3 py-2 border-bottom flex-shrink-0'>
-                <span class='text-muted small me-auto'>{{ contacts.length }} connected units</span>
-                <button
-                    class='btn btn-sm btn-outline-secondary'
-                    :disabled='contactsLoading'
-                    @click='loadContacts'
-                >
-                    <span
-                        v-if='contactsLoading'
-                        class='spinner-border spinner-border-sm'
-                    />
-                    <span v-else>↻</span>
-                </button>
-            </div>
-            <div class='flex-grow-1 overflow-auto'>
-                <div
-                    v-if='contactsError'
-                    class='alert alert-danger m-3 py-2 small'
-                >
-                    {{ contactsError }}
-                </div>
-                <div
-                    v-else-if='!contacts.length && !contactsLoading'
-                    class='text-center text-muted py-4 small'
-                >
-                    No connected TAK users
-                </div>
-                <div
-                    v-for='c in contacts'
-                    :key='c.uid'
-                    class='d-flex align-items-center px-3 py-2 border-bottom small gap-2'
-                >
-                    <div class='flex-grow-1'>
-                        <div class='fw-semibold'>
-                            {{ c.callsign }}
-                        </div>
-                        <div
-                            v-if='c.lastSeen'
-                            class='text-muted'
-                            style='font-size:11px'
-                        >
-                            Last seen {{ c.lastSeen }}
-                        </div>
-                    </div>
-                    <span
-                        v-if='sendStatus[c.uid]'
-                        class='badge'
-                        :class='sendStatus[c.uid] === "Sent" ? "bg-success text-white" : "bg-danger text-white"'
-                    >{{ sendStatus[c.uid] }}</span>
-                    <button
-                        class='btn btn-sm btn-outline-warning py-0 px-2'
-                        :disabled='sendingTo === c.uid'
-                        @click='assignContact(c)'
-                    >
-                        <span
-                            v-if='sendingTo === c.uid'
-                            class='spinner-border spinner-border-sm'
-                        />
-                        <span v-else>Assign</span>
-                    </button>
-                </div>
-            </div>
-        </template>
-
         <!-- ── TAK-CAD mode: vehicle registry ─────────────────────────────── -->
         <!-- ── Vehicle List ──────────────────────────────────── -->
-        <template v-else-if='serverMode === "takcad" && view === "list"'>
+        <template v-if='serverMode === "takcad" && view === "list"'>
             <div class='d-flex align-items-center px-3 py-2 border-bottom flex-shrink-0'>
                 <span class='text-muted small me-auto'>{{ vehicles.length }} vehicles</span>
                 <button
@@ -388,11 +322,6 @@
 import { ref, reactive, onMounted, onUnmounted, watch } from 'vue';
 import { getVehicles, insertVehicle, updateVehicle, deleteVehicle } from '../lib/takcad-client.ts';
 import type { VehicleRef, VehicleType } from '../lib/takcad-types.ts';
-import { getContacts, sendAssignmentMessage } from '../lib/contacts-client.ts';
-import type { TakContact } from '../lib/contacts-client.ts';
-import { useMapStore } from '../../../src/stores/map.ts';
-
-const mapStore = useMapStore();
 
 const props = defineProps<{
     serverMode:   'detecting' | 'takcad' | 'standalone';
@@ -530,42 +459,12 @@ async function confirmDelete() {
     }
 }
 
-// ── Standalone mode: contacts list ───────────────────────────────────────────
-const contacts        = ref<TakContact[]>([]);
-const contactsLoading = ref(false);
-const contactsError   = ref('');
-const sendingTo       = ref<string | null>(null);
-const sendStatus      = ref<Record<string, string>>({});
-
-async function loadContacts() {
-    contactsLoading.value = true; contactsError.value = '';
-    try { contacts.value = await getContacts(); }
-    catch (e) { contactsError.value = e instanceof Error ? e.message : String(e); }
-    finally { contactsLoading.value = false; }
-}
-
-async function assignContact(contact: TakContact) {
-    sendingTo.value = contact.uid;
-    try {
-        await sendAssignmentMessage(mapStore, contact, { name: 'Active Incident', address: '' });
-        sendStatus.value = { ...sendStatus.value, [contact.uid]: 'Sent' };
-    } catch (e) {
-        sendStatus.value = { ...sendStatus.value, [contact.uid]: 'Failed' };
-        console.warn('[dispatcher] assignment msg failed', e);
-    } finally {
-        sendingTo.value = null;
-    }
-}
-
 let pollTimer: ReturnType<typeof setInterval>;
 
 onMounted(() => {
     if (props.serverMode === 'takcad') {
         loadList();
         pollTimer = setInterval(loadList, 15_000);
-    } else if (props.serverMode === 'standalone') {
-        loadContacts();
-        pollTimer = setInterval(loadContacts, 15_000);
     }
 });
 
@@ -574,9 +473,6 @@ watch(() => props.serverMode, (mode) => {
     if (mode === 'takcad') {
         loadList();
         pollTimer = setInterval(loadList, 15_000);
-    } else if (mode === 'standalone') {
-        loadContacts();
-        pollTimer = setInterval(loadContacts, 15_000);
     }
 });
 
