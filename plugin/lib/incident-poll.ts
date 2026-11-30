@@ -16,14 +16,61 @@ const POLL_MS = 15_000;
 let holders = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 
-export async function loadIncidents(): Promise<void> {
+// Every incident this browser saved and put on the board itself (applyIncident in incident-actions.ts)
+// is counted here. A list that was asked for before such a save can be older than the save.
+let writes = 0;
+export function incidentWritten(): void {
+    writes++;
+}
+
+// One list request. A reply that lands after this browser saved an incident is dropped, and the list is
+// asked for once more; when that one is overtaken too, the board stays as it is until the next poll.
+async function fetchIncidents(): Promise<void> {
     const ev = dispatcherStore.activeEvent;
     if (!ev) return;
-    try {
-        const list = await listIncidents(ev.id);
-        // A reply that lands after Switch event belongs to the old Event: drop it.
-        if (dispatcherStore.activeEvent?.id === ev.id) dispatcherStore.incidents = list;
-    } catch { /* keep previous list */ }
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const before = writes;
+        try {
+            const list = await listIncidents(ev.id);
+            // A reply that lands after Switch event belongs to the old Event: drop it.
+            if (dispatcherStore.activeEvent?.id !== ev.id) return;
+            if (writes === before) {
+                dispatcherStore.incidents = list;
+                return;
+            }
+        } catch { return; /* keep previous list */ }
+    }
+}
+
+// Only one list request runs at a time.
+let running: Promise<void> | undefined;
+let queued: Promise<void> | undefined;
+
+function startFetch(): Promise<void> {
+    const mine = fetchIncidents().finally(() => {
+        if (running === mine) running = undefined;
+    });
+    running = mine;
+    return mine;
+}
+
+// Read the board again. The list the caller gets was asked for after this call: while a request is
+// running (it left before the call, so it can miss what the caller wants to see), every caller waits for
+// one shared request that starts when the running one ends.
+export function loadIncidents(): Promise<void> {
+    if (!running) return startFetch();
+    if (!queued) {
+        queued = running.then(() => {
+            queued = undefined;
+            return running ?? startFetch();
+        });
+    }
+    return queued;
+}
+
+// The 15 s tick: a slow request still running is enough, no second one is started behind it.
+function pollIncidents(): void {
+    if (!running) startFetch();
 }
 
 // The Dispatcher Settings (caller details on markers, CJIS reminder, employee numbers, incident types) are shared across
@@ -55,7 +102,7 @@ export function acquireIncidentPoll(): () => void {
     if (!timer) {
         loadIncidents();
         refreshSharedSettings();
-        timer = setInterval(loadIncidents, POLL_MS);
+        timer = setInterval(pollIncidents, POLL_MS);
     }
     let released = false;
     return () => {
@@ -79,6 +126,6 @@ export function restartIncidentPoll(): void {
     if (holders > 0) {
         loadIncidents();
         refreshSharedSettings();
-        timer = setInterval(loadIncidents, POLL_MS);
+        timer = setInterval(pollIncidents, POLL_MS);
     }
 }

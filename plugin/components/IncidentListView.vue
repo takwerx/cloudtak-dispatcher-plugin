@@ -684,6 +684,7 @@ import type { MissionRef } from '../lib/takcad-client.ts';
 import type { DispatcherIncident } from '../lib/events-client.ts';
 import { dispatcherStore } from '../lib/dispatcher-store.ts';
 import { acquireIncidentPoll, restartIncidentPoll } from '../lib/incident-poll.ts';
+import { applyIncident } from '../lib/incident-actions.ts';
 import { undockIncident, closeAllUndocked, restoreUndocked } from '../lib/undock-panes.ts';
 import { incidentQueue } from '../lib/unit-status.ts';
 import type { IncidentQueue } from '../lib/unit-status.ts';
@@ -1018,8 +1019,8 @@ function slUndock(id: string) {
 // its marker, feed log and chat go out; when one of those fails, the incident and the list say so, until
 // dismissed or the next new incident. Back goes to the tab the incident is in.
 function onStandaloneSaved(inc: DispatcherIncident, problems: string) {
-    const idx = dispatcherStore.incidents.findIndex(i => i.id === inc.id);
-    if (idx === -1) dispatcherStore.incidents.push(inc);
+    // Through applyIncident, so a poll reply from before the save does not take the new incident off the board.
+    applyIncident(inc);
     slCreateProblem.value = problems ? `${inc.number} was created, but: ${problems}` : '';
     slShowTabFor(inc.id);
     slOpenDetail(inc.id);
