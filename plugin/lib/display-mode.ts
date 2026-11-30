@@ -14,7 +14,6 @@ export type DisplayMode = 'single' | 'multi';
 
 export const DISPLAY_MODE_KEY = 'tak-dispatcher-display-mode-v1';
 export const DISPLAY_MODE_DEFAULT: DisplayMode = 'single';
-export const DISPLAY_MODES: readonly DisplayMode[] = ['single', 'multi'];
 
 /** True for a stored value that names a mode. */
 export function isDisplayMode(value: unknown): value is DisplayMode {

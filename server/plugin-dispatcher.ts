@@ -1309,7 +1309,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             const rows = await query<{ key: string; value: unknown }>(config, sql`
                 SELECT key, value FROM dispatcher_settings
             `);
@@ -1342,8 +1341,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 else if (req.params.key === ALLOWED_GROUPS_SETTING) value = normAllowedGroups(value);
                 else if (INCIDENT_TYPE_KEYS.has(req.params.key)) value = normIncidentTypeSetting(req.params.key, value);
                 else value = normCjisSetting(req.params.key, value);
-            } else {
-                await Auth.is_auth(config, req);
             }
             const encoded = JSON.stringify(value ?? null);
             // Settings carry small blobs (agency logo as a downscaled data URI) — cap the

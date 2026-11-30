@@ -182,25 +182,3 @@ export function formatTime(iso: string | null): string {
         return iso;
     }
 }
-
-export function emptyLocation(): Location {
-    return { address: { streetName: '', city: '', state: '', zipCode: '', country: '' }, coords: null };
-}
-
-export function emptyIncident(types: IncidentTypeRef[]): Partial<IncidentRef> {
-    return {
-        incidentName:         '',
-        incidentType:         types[0] ?? undefined,
-        incidentTime:         new Date().toISOString(),
-        location:             emptyLocation(),
-        status:               STATUS_ACTIVE,
-        callerInfo:           [],
-        dispatcher:           null,
-        details:              null,
-        notes:                [],
-        requestedCallsigns:   [],
-        vehicleUidsRequested: [],
-        personnelResponding:  [],
-        vehiclesResponding:   [],
-    };
-}

@@ -255,17 +255,6 @@ export async function getDispatcherSettings(): Promise<Record<string, unknown>> 
     return r?.settings ?? {};
 }
 
-// Shared setting: put caller name / phone on the CoT incident marker (default on).
-// Stored as dispatcher_settings key 'caller_on_markers'; anything but false means on.
-export async function getCallerOnMarkers(): Promise<boolean> {
-    try {
-        const s = await getDispatcherSettings();
-        return s.caller_on_markers !== false;
-    } catch {
-        return true;
-    }
-}
-
 export async function putDispatcherSetting(key: string, value: unknown): Promise<void> {
     await std(`/api/dispatcher/settings/${encodeURIComponent(key)}`, {
         method: 'PUT',
