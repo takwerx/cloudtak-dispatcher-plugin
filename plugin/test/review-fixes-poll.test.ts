@@ -178,6 +178,8 @@ test('a caller that waits for the list gets one asked for after its call; never 
 
 test('a reply for another Event is dropped', async () => {
     const h = pollHarness();
+    // A function, not h.store.incidents itself: assert.deepEqual below narrows that to never[] for the type check.
+    const ids = () => h.store.incidents.map(i => i.id);
     h.store.incidents = [inc('a')];
     const first = h.loadIncidents();
     h.store.activeEvent = { id: 'ev2' };  // Switch event
@@ -191,11 +193,11 @@ test('a reply for another Event is dropped', async () => {
     assert.equal(h.requests[1].eventId, 'ev2', 'the new Event is asked for once the old request is done');
     h.requests[1].reply([inc('z', 'active', 'ev2')]);
     await second;
-    assert.deepEqual(h.store.incidents.map(i => i.id), ['z']);
+    assert.deepEqual(ids(), ['z']);
 
     // A save answered after the switch is not put on the new board either.
     h.applyIncident(inc('a', 'closed', 'ev1'));
-    assert.deepEqual(h.store.incidents.map(i => i.id), ['z']);
+    assert.deepEqual(ids(), ['z']);
 });
 
 test('wiring: the timer uses the tick, and every save on the board is counted', () => {
