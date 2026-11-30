@@ -602,7 +602,6 @@
                 </div>
             </template>
 
-            <!-- Standalone incident detail -->
             <!-- Standalone incident detail (shared with undocked cards: IncidentDetail.vue) -->
             <template v-else-if='slView === "detail" && slDetailId'>
                 <!-- A new incident opens here, so what did not go out for it is said here too -->
@@ -699,10 +698,6 @@ const props = defineProps<{
     takcadFeed?:   MissionRef | null;
 }>();
 
-const emit = defineEmits<{
-    (e: 'status', s: string): void;
-}>();
-
 // ── TAK-CAD mode state ────────────────────────────────────────────────────────
 type ViewName = 'list' | 'detail' | 'form' | 'responders';
 type ListTab  = 'active' | 'cancelled';
@@ -772,11 +767,9 @@ async function loadList() {
     try {
         incidents.value = await getIncidentMetadata();
         lastRefreshed.value = new Date().toLocaleTimeString();
-        emit('status', '');
     } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         loadError.value = msg;
-        emit('status', 'Error');
     } finally {
         loading.value = false;
     }

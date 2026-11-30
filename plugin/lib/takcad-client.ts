@@ -57,7 +57,6 @@ async function cadDelete(fn: string, uid: string): Promise<void> {
 }
 
 // ── Incidents ────────────────────────────────────────────────────────────────
-export const getIncidents        = ()                      => cadGet<IncidentRef[]>('getIncidents');
 export const getIncidentMetadata = ()                      => cadGet<IncidentMetadata[]>('getIncidentMetadata');
 export const getIncident         = (uid: string)           => cadGet<IncidentRef>('getIncident', { uid });
 export const insertIncident      = (i: IncidentRef)        => cadPut<ResponseMessage>('insertIncident', i);
@@ -67,7 +66,6 @@ export const getIncidentTypes    = ()                      => cadGet<IncidentTyp
 
 // ── Vehicles ─────────────────────────────────────────────────────────────────
 export const getVehicles      = ()                 => cadGet<VehicleRef[]>('getVehicles');
-export const getVehicle       = (uid: string)      => cadGet<VehicleRef>('getVehicle', { uid });
 export const insertVehicle    = (v: VehicleRef)    => cadPut<ResponseMessage>('insertVehicle', v);
 export const updateVehicle    = (v: VehicleRef)    => cadUpdate('updateVehicle', v.uid, v);
 export const deleteVehicle    = (uid: string)      => cadDelete('deleteVehicle', uid);
@@ -91,16 +89,10 @@ export const deleteVehicleResponse = (uid: string)                => cadUpdate('
 
 // ── Personnel ────────────────────────────────────────────────────────────────
 export const getPersonnel   = ()                => cadGet<PersonRef[]>('getPersonnel');
-export const getPerson      = (uid: string)     => cadGet<PersonRef>('getPerson', { uid });
 export const insertPerson   = (p: PersonRef)    => cadPut<ResponseMessage>('insertPerson', p);
 export const updatePerson   = (p: PersonRef)    => cadUpdate('updatePerson', p.uid, p);
 export const deletePerson   = (uid: string)     => cadDelete('deletePerson', uid);
 export const getRoles       = ()                => cadGet<Role[]>('getRoles');
-
-// ── Shared incident type list ─────────────────────────────────────────────────
-// Used by both modes. TAK-CAD mode loads server types but falls back to this. The list itself is in
-// incident-types.ts, beside the admin's own types.
-export { DEFAULT_INCIDENT_TYPES } from './incident-types.ts';
 
 // ── Missions / DataSync feeds ─────────────────────────────────────────────────
 export interface MissionRef {
@@ -161,15 +153,6 @@ export async function createFeed(name: string, channel: string, description = ''
     return { guid: resp.guid, name: resp.name ?? name, token: resp.token, groups: resp.groups };
 }
 
-// Re-scope an existing feed to a channel. Only works when the caller owns the mission —
-// callers must surface the failure rather than proceed with a mis-scoped feed.
-export async function setFeedChannel(feedName: string, channel: string): Promise<void> {
-    await std(`/api/marti/missions/${encodeURIComponent(feedName)}`, {
-        method: 'PATCH',
-        body: { groups: [channel] },
-    });
-}
-
 // Read the mission log entries (for incident number counting).
 // CloudTAK's log route keys by mission NAME; entries carry a `content` field.
 export async function getMissionLog(missionName: string): Promise<{ content: string }[]> {
@@ -208,8 +191,8 @@ export async function getNextIncidentNumber(feed: MissionRef): Promise<string> {
 }
 
 // ── Geocoding ────────────────────────────────────────────────────────────────
-// Proxied through CloudTAK (server route plugin-takcad.ts → OpenRouteService).
-// A direct browser call to openrouteservice.org is blocked by CloudTAK's CSP
+// Proxied through CloudTAK (server route plugin-takcad.ts → Nominatim).
+// A direct browser call to nominatim.openstreetmap.org is blocked by CloudTAK's CSP
 // (connect-src is 'self' only), so it must go server-side. Auth via std().
 export interface GeocodeSuggestion {
     label:      string;
