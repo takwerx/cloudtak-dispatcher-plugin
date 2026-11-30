@@ -32,7 +32,7 @@ test('address sources: Add source and Replace file are off while an upload runs'
     // the only other way to close the form
     assert.match(tagWith(vue, "@click='add.open = false'"), /:disabled='add\.busy'/);
     // and the reset itself refuses, whoever calls it
-    assert.match(fn(vue, 'function openAdd('), /\{\s+(\/\/[^\n]*\s+)*if \(add\.busy\) return;\s+Object\.assign\(add,/);
+    assert.match(fn(vue, 'function openAdd('), /\{\s+(?:\/\/[^\n]*\n\s*)*if \(add\.busy\) return;\s+Object\.assign\(add,/);
     assert.equal(vue.split('Object.assign(add,').length - 1, 1, 'one place resets the form');
 });
 
