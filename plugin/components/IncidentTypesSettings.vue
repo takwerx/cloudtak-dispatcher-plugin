@@ -14,6 +14,21 @@
         </div>
         <div class='card border'>
             <div class='card-body py-2 px-3 d-flex flex-column gap-2 small'>
+                <div
+                    v-if='listState === "failed"'
+                    class='alert alert-danger d-flex align-items-center gap-2 py-1 px-2 small mb-0'
+                    data-test='incident-types-load-failed'
+                >
+                    <span class='flex-grow-1'>Could not load the incident types. Nothing can be changed until they load.</span>
+                    <button
+                        class='btn btn-sm btn-outline-secondary flex-shrink-0'
+                        type='button'
+                        data-test='incident-types-retry'
+                        @click='loadTypes'
+                    >
+                        Retry
+                    </button>
+                </div>
                 <div class='form-check form-switch mb-0'>
                     <input
                         id='incidentTypesOnly'
@@ -21,7 +36,7 @@
                         class='form-check-input'
                         type='checkbox'
                         data-test='incident-types-only'
-                        :disabled='!isAdmin || saving'
+                        :disabled='!isAdmin || !listReady || saving'
                         @change='saveOnly'
                     >
                     <label
@@ -63,7 +78,7 @@
                             type='button'
                             :title='`Remove ${t.name}`'
                             :aria-label='`Remove ${t.name}`'
-                            :disabled='saving'
+                            :disabled='!listReady || saving'
                             @click='removeType(t)'
                         >
                             <IconTrash
@@ -73,7 +88,7 @@
                         </button>
                     </div>
                     <div
-                        v-if='!types.length'
+                        v-if='listReady && !types.length'
                         class='text-muted px-2 py-1'
                     >
                         No incident types loaded yet
@@ -92,7 +107,7 @@
                         accept='.csv,text/csv'
                         class='form-control form-control-sm border'
                         data-test='incident-types-file'
-                        :disabled='!isAdmin || saving'
+                        :disabled='!isAdmin || !listReady || saving'
                         @change='onFile'
                     >
                 </label>
@@ -122,7 +137,7 @@
                         aria-label='Code'
                         :maxlength='INCIDENT_TYPE_CODE_MAX'
                         data-test='incident-type-code'
-                        :disabled='!isAdmin || saving'
+                        :disabled='!isAdmin || !listReady || saving'
                         @keyup.enter='addType'
                     >
                     <input
@@ -133,13 +148,13 @@
                         aria-label='Name'
                         :maxlength='INCIDENT_TYPE_NAME_MAX'
                         data-test='incident-type-name'
-                        :disabled='!isAdmin || saving'
+                        :disabled='!isAdmin || !listReady || saving'
                         @keyup.enter='addType'
                     >
                     <button
                         class='btn btn-sm btn-outline-secondary'
                         type='button'
-                        :disabled='!isAdmin || !(newName.trim() || newCode.trim()) || saving'
+                        :disabled='!isAdmin || !listReady || !(newName.trim() || newCode.trim()) || saving'
                         @click='addType'
                     >
                         Add
@@ -185,7 +200,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { IconCheck, IconTrash } from '@tabler/icons-vue';
 import { getDispatcherSettings, putDispatcherSetting } from '../lib/events-client.ts';
 import { dispatcherStore } from '../lib/dispatcher-store.ts';
@@ -213,6 +228,11 @@ const saving   = ref(false);
 const problems = ref<string[]>([]);
 const loaded   = ref('');
 
+// The read of the saved list. Every save here stores the whole list, so nothing is saved until
+// the list on screen is the saved one: a save from a list that never loaded would wipe it.
+const listState = ref<'loading' | 'ready' | 'failed'>('loading');
+const listReady = computed(() => listState.value === 'ready');
+
 // What this card shows is what is saved: hand it to the shared store, so the next New Incident on
 // this computer offers it without waiting for a reload of the settings.
 function shareTypes() {
@@ -224,6 +244,7 @@ function shareTypes() {
 
 // Store a whole list; the screen keeps the old one when the server refuses it.
 async function saveTypes(next: IncidentTypeOption[]): Promise<boolean> {
+    if (!listReady.value) return false;
     saving.value = true;
     try {
         await putDispatcherSetting(INCIDENT_TYPES_SETTING, next);
@@ -239,6 +260,7 @@ async function saveTypes(next: IncidentTypeOption[]): Promise<boolean> {
 }
 
 async function saveOnly() {
+    if (!listReady.value) return;
     problems.value = [];
     loaded.value = '';
     saving.value = true;
@@ -325,12 +347,19 @@ function downloadExample() {
     downloadFile(INCIDENT_TYPE_EXAMPLE_NAME, 'text/csv', INCIDENT_TYPE_EXAMPLE_CSV);
 }
 
-onMounted(async () => {
+// Read the saved list and switch. Also what Retry runs after a failed read.
+async function loadTypes() {
+    listState.value = 'loading';
     try {
         const s = await getDispatcherSettings();
         types.value = savedIncidentTypes(s[INCIDENT_TYPES_SETTING]);
         only.value = incidentTypesOnly(s);
         shareTypes();
-    } catch { /* older server without settings route: the list starts empty */ }
-});
+        listState.value = 'ready';
+    } catch {
+        listState.value = 'failed';
+    }
+}
+
+onMounted(loadTypes);
 </script>

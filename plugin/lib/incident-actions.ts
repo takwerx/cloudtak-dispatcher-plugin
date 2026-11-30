@@ -5,6 +5,7 @@ import { sendAssignmentMessage, sendUpdateMessage } from './contacts-client.ts';
 import { patchIncident, assignUnits, setUnitStatus, removeUnit } from './events-client.ts';
 import type { DispatcherEvent, DispatcherIncident, AssignedContact } from './events-client.ts';
 import { dispatcherStore } from './dispatcher-store.ts';
+import { incidentWritten } from './incident-poll.ts';
 import { isOffTak, respondingLine, unitStatus } from './unit-status.ts';
 import { dispositionLabel } from './dispositions.ts';
 
@@ -55,14 +56,20 @@ export function markerFor(inc: DispatcherIncident, ev: DispatcherEvent | null, e
 // Merge a server-returned incident back into the shared store (every open copy follows). A reply that lands
 // after the dispatcher switched to another Event is not put on that Event's board; the rest of the save (unit
 // messages, this incident's marker and feed log, which go to its own Event) still happens.
+// Each one is counted, so a list the poll asked for before this save does not put the old incident back
+// (incident-poll.ts).
 export function applyIncident(updated: DispatcherIncident): void {
+    incidentWritten();
     if (updated.event_id !== dispatcherStore.activeEvent?.id) return;
     const idx = dispatcherStore.incidents.findIndex(i => i.id === updated.id);
     if (idx !== -1) dispatcherStore.incidents[idx] = updated;
     else dispatcherStore.incidents.push(updated);
 }
 
+// Only an active incident has a marker to send again. The server takes a note (or a caller) on an incident
+// another dispatcher closed a moment ago: sending its marker then would put it back on the map for good.
 async function resendMarker(ctx: ActionContext, updated: DispatcherIncident): Promise<void> {
+    if (updated.status !== 'active') return;
     try { await showIncident(ctx.mapStore, markerFor(updated, ctx.eventFor(updated))); }
     catch { /* best-effort */ }
 }
@@ -141,11 +148,11 @@ export async function reportNumberAction(inc: DispatcherIncident, value: string)
 }
 
 // Callers: each add / edit / make-primary / remove is one server call (`op`) that locks the incident row.
-// The marker is resent so field units see the change (closed incidents have no marker to resend).
+// The marker is resent so field units see the change (resendMarker leaves a closed incident alone).
 export async function callerAction(ctx: ActionContext, op: () => Promise<DispatcherIncident>): Promise<DispatcherIncident> {
     const updated = await op();
     applyIncident(updated);
-    if (updated.status === 'active') await resendMarker(ctx, updated);
+    await resendMarker(ctx, updated);
     return updated;
 }
 
