@@ -398,7 +398,6 @@
                         :vehicles='vehicles'
                         :personnel='personnel'
                         :takcad-feed='takcadFeed'
-                        @status='connectionStatus = $event'
                     />
                     <VehicleListView
                         v-else-if='activeTab === "vehicles"'
@@ -474,7 +473,6 @@ onErrorCaptured((err) => {
 const activeTab        = ref<TabKey>('incidents');
 const showReport       = ref(false);
 const showSettings     = ref(false);
-const connectionStatus = ref('');
 const incidentTypes    = ref<IncidentTypeRef[]>([]);
 const vehicleTypes     = ref<VehicleType[]>([]);
 const vehicles         = ref<VehicleRef[]>([]);

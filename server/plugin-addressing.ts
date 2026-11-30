@@ -1111,11 +1111,7 @@ const PULL_MAX_BYTES = 80 * 1024 * 1024;
 async function fetchText(url: string): Promise<string> {
     const r = await safeFetch(url, { timeoutMs: PULL_TIMEOUT_MS, maxBytes: PULL_MAX_BYTES, headers: { 'Accept': 'application/json, text/csv, */*' } });
     if (!r.ok) throw new Err(502, null, `The web address answered ${r.status}`);
-    const len = Number(r.headers.get('content-length') ?? 0);
-    if (len > PULL_MAX_BYTES) throw new Err(400, null, 'The file is larger than 80 MB; load it by pages (Feature Service) instead');
-    const text = await r.text();
-    if (text.length > PULL_MAX_BYTES) throw new Err(400, null, 'The file is larger than 80 MB; load it by pages (Feature Service) instead');
-    return text;
+    return await r.text();
 }
 
 interface Probe {
@@ -1513,7 +1509,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             res.json({ settings: await readSettings(config) });
         } catch (err) {
             Err.respond(err, res);
@@ -1552,7 +1547,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             res.json({ sources: await sources(config), refreshing: Array.from(refreshing) });
         } catch (err) {
             Err.respond(err, res);
@@ -1825,7 +1819,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             const settings = await readSettings(config);
             const q = String(req.query.q ?? '').trim();
             const lim = req.query.limit ?? settings.result_limit;
@@ -1860,7 +1853,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             const settings = await readSettings(config);
             let best: Suggestion | null = null;
             let alternates: Suggestion[] = [];

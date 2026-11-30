@@ -142,11 +142,6 @@ export function closePopout(key: string): void {
     finish(key, false);
 }
 
-/** True once this tab has started to unload (a reload or close): windows closing now were not closed by the dispatcher. */
-export function isMainUnloading(): boolean {
-    return mainUnloading;
-}
-
 /**
  * Open `component` in its own browser window. Must run from a click. Returns null when the browser
  * blocks the window; the caller then falls back to a pane over the map.

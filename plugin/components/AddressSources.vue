@@ -818,7 +818,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onUnmounted, markRaw } from 'vue';
 import {
     getAddressSettings, putAddressSettings, listAddressSources, createAddressSource, patchAddressSource,
     deleteAddressSource, refreshAddressSource, probeAddressUrl, startAddressLoad, pushAddressRows,
@@ -1102,7 +1102,7 @@ function onFile(ev: Event) {
         try {
             const parsed = parseFile(String(reader.result ?? ''));
             if (!parsed.rows.length) throw new Error('The file has no rows');
-            add.file = parsed;
+            add.file = markRaw(parsed);
             add.columns = parsed.columns;
             add.hasGeometry = parsed.hasGeometry;
             detectKind();

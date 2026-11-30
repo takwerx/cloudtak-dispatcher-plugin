@@ -6,13 +6,13 @@
 # var cannot deploy this plugin, because (1) it clones the whole repo so the Vue
 # plugin ends up one level too deep for Vite's glob, and (2) it drops the server
 # *.ts files under web/plugins/ where the web build (vue-tsc) tries to type-check
-# them and fails — and the /api/dispatcher/* routes never reach api/routes/, so the
+# them and fails — and the /api/dispatcher/* routes never reach api/stateless/routes/, so the
 # plugin loads but every API call 404s ("can't reach API").
 #
 # This script does exactly what the infra-TAK console's plugin marketplace does:
 #   • copy  plugin/        → <CloudTAK>/app/plugins/tak-dispatcher/       (web plugin; CloudTAK
 #                            13.102.0+. Older CloudTAK uses api/web/plugins/ — auto-detected)
-#   • copy  server/*.ts    → <CloudTAK>/api/routes/                       (server routes)
+#   • copy  server/*.ts    → <CloudTAK>/api/stateless/routes/             (server routes)
 #   • rebuild + restart the CloudTAK API image so both are baked in.
 #
 # Usage:

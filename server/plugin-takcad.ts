@@ -170,7 +170,7 @@ async function takServerApi(config: ConfigStateless, req: any): Promise<TAKAPI> 
 
 export default async function router(schema: Schema, config: ConfigStateless) {
     // Forward geocode — CloudTAK's CSP (connect-src 'self') blocks the browser from
-    // calling openrouteservice.org directly, so proxy it through the API host.
+    // calling nominatim.openstreetmap.org directly, so proxy it through the API host.
     await schema.get('/takcad/geocode', {
         name: 'TAK-CAD Geocode',
         group: 'TAKCAD',
@@ -182,7 +182,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const qs = new URLSearchParams({ q: String(req.query.q), format: 'json', addressdetails: '1', limit: '5' });
             const r = await fetch(`${NOMINATIM_BASE}/search?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
@@ -210,7 +209,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const qs = new URLSearchParams({ lat: String(req.query.lat), lon: String(req.query.lon), format: 'json', addressdetails: '1' });
             const r = await fetch(`${NOMINATIM_BASE}/reverse?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
@@ -245,7 +243,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const api = await takServerApi(config, req);
 
@@ -280,7 +277,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const api = await takServerApi(config, req);
 
@@ -313,7 +309,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const api = await takServerApi(config, req);
 
@@ -342,7 +337,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const api = await takServerApi(config, req);
 

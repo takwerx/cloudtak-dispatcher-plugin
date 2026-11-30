@@ -85,10 +85,6 @@ export function unitTimesLine(u: AssignedContact, fmt: (iso: string) => string):
         .join(' · ');
 }
 
-export function boardStateOf(inc: Pick<DispatcherIncident, 'assigned'>): BoardState {
-    return boardState(inc.assigned);
-}
-
 // The units still working this incident (a row not Cleared). A unit that cleared from it is free
 // again, here too: assigning it starts a second trip, a new row; the first keeps its times.
 export function workingUids(units: AssignedContact[] | undefined): Set<string> {
