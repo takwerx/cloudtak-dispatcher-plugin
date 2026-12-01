@@ -915,6 +915,15 @@ function sourceOut(r: SourceRow): SourceRow {
     return { ...r, mapping: unwrap(r.mapping, {}), status_keep: unwrap(r.status_keep, null) };
 }
 
+// The web address of a source may carry a key or a password (the admin typed it), and the last error
+// can quote it. Only an admin gets them; any other dispatcher gets that a refresh failed, not what.
+// <source-reader-pure>
+function sourceForReader(r: SourceRow, admin: boolean): SourceRow {
+    if (admin) return r;
+    return { ...r, url: null, last_error: r.last_error ? 'The last refresh failed' : r.last_error };
+}
+// </source-reader-pure>
+
 async function sources(config: ConfigStateless): Promise<SourceRow[]> {
     const rows = await query<SourceRow>(config, sql`
         SELECT id, kind, name, mode, url, refresh_hours, mapping, status_keep, data_as_of, last_refresh,
@@ -1580,7 +1589,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            res.json({ sources: await sources(config), refreshing: Array.from(refreshing) });
+            const { admin } = await dispatcherAccess(config, req);
+            res.json({ sources: (await sources(config)).map(r => sourceForReader(r, admin)), refreshing: Array.from(refreshing) });
         } catch (err) {
             Err.respond(err, res);
         }
@@ -1844,7 +1854,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         group: 'Dispatcher',
         description: 'Suggestions for typed text: local places, verified addresses and intersections first, public geocoder after',
         query: Type.Object({
-            q: Type.String(),
+            q: Type.String({ maxLength: 200 }),
             limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 15 })),
             local_only: Type.Optional(Type.String()),
         }),

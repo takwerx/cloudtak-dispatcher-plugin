@@ -44,7 +44,7 @@ test('no note, a blank one, or something that is not text adds nothing', () => {
 
 test('the incident PATCH adds the note to the row it has locked, not to a list from the browser', () => {
     assert.match(src, /note_add: Type\.Optional\(Type\.String\(\{ maxLength: NOTE_TEXT_MAX \* 2 \}\)\)/);
-    assert.match(src, /notes: withAddedNote\(b\.notes \?\? asArray\(cur\.notes\), b\.note_add, now\),/);
+    assert.match(src, /notes: withAddedNote\(withLegacyNotes\(asArray\(cur\.notes\), b\.notes \?\? \[\], now\), b\.note_add, now\),/);
 });
 
 test('a note over the length limit is refused with a clear message, one at the limit is kept', () => {
