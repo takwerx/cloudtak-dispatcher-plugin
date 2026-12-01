@@ -227,10 +227,10 @@
                         <div class='card-body py-1 px-3'>
                             <div
                                 v-for='vr in detailIncident.vehiclesResponding'
-                                :key='vr.vehicle.vehicleUid'
+                                :key='responseVehicleUid(vr.vehicle) || vr.uid'
                                 class='d-flex align-items-center py-1 border-bottom border small gap-2'
                             >
-                                <span class=''>{{ vr.vehicle.vehicleUid }}</span>
+                                <span class=''>{{ responseVehicleLabel(vr.vehicle) }}</span>
                                 <span
                                     v-if='vr.responseStatus'
                                     class='badge bg-secondary'
@@ -679,6 +679,7 @@ import {
 import type { VehicleResponseMetadata } from '../lib/takcad-client.ts';
 import type { IncidentMetadata, IncidentRef, VehicleRef, PersonRef, IncidentTypeRef, PersonCallsign } from '../lib/takcad-types.ts';
 import { isActive, formatAddress, formatTime, STATUS_CANCELLED } from '../lib/takcad-types.ts';
+import { responseVehicleUid, responseVehicleLabel } from '../lib/vehicle-response.ts';
 import type { MissionRef } from '../lib/takcad-client.ts';
 import type { DispatcherIncident } from '../lib/events-client.ts';
 import { dispatcherStore } from '../lib/dispatcher-store.ts';
@@ -870,7 +871,7 @@ watch(view, (v) => {
     if (v === 'responders' && detailIncident.value) {
         const resMap = new Map<string, string>();
         (detailIncident.value.vehiclesResponding ?? []).forEach(vr => {
-            resMap.set(vr.vehicle.vehicleUid, vr.uid);
+            resMap.set(responseVehicleUid(vr.vehicle), vr.uid);
         });
         vehicleResponseUids.value   = resMap;
         pendingVehicleUids.value    = [...resMap.keys()];

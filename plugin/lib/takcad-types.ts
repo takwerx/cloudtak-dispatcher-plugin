@@ -83,9 +83,14 @@ export interface PersonCallsign {
     callsign:  string;
 }
 
+// A vehicle on an incident. TAK-CAD answers with the whole vehicle (uid, name, callsign, ...); an older shape
+// has only vehicleUid and assigned. Read it with plugin/lib/vehicle-response.ts, never by one field name (ops #1624).
 export interface VehicleCallsign {
-    vehicleUid: string;
-    assigned:   boolean;
+    uid?:        string;
+    vehicleUid?: string;
+    callsign?:   string;
+    name?:       string;
+    assigned?:   boolean;
 }
 
 export interface VehicleResponseStatus {
