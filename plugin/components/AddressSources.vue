@@ -203,7 +203,7 @@
                             class='btn btn-sm btn-outline-secondary'
                             type='button'
                             data-test='addr-add'
-                            :disabled='!isAdmin'
+                            :disabled='!isAdmin || add.busy'
                             @click='openAdd()'
                         >
                             Add source
@@ -348,7 +348,7 @@
                                     v-else
                                     class='btn btn-sm btn-link p-0'
                                     type='button'
-                                    :disabled='!isAdmin'
+                                    :disabled='!isAdmin || add.busy'
                                     @click='openAdd(s)'
                                 >
                                     Replace file
@@ -1046,6 +1046,8 @@ const add = reactive({
 });
 
 function openAdd(replace: AddressSource | null = null) {
+    // Never while an upload runs: this empties the form that upload was started from.
+    if (add.busy) return;
     Object.assign(add, {
         open: true, replace, kind: replace?.kind ?? 'points', name: replace?.name ?? '', nameTyped: false, mode: 'file', url: '',
         refreshHours: 24, asOf: localDay(new Date()), file: null, probe: null, probing: false,
@@ -1166,36 +1168,42 @@ const preview = computed(() => {
 
 async function load() {
     add.busy = true; add.error = ''; add.result = ''; add.unresolved = []; add.progress = '';
-    let sourceId = add.replace?.id ?? '';
+    // Read the form once, here. Everything below uses only these values, so a change to the form
+    // while the upload runs cannot change what is loaded.
+    const replace = add.replace, kind = add.kind, name = add.name.trim(), mode = add.mode;
+    const url = add.url.trim(), refreshHours = add.refreshHours, file = add.file;
+    const mapping = { ...add.mapping };
+    const statusKeep = statusLeftOut.value ? [...add.statusKeep] : undefined;
+    const dataAsOf = add.asOf ? new Date(add.asOf + 'T12:00:00').toISOString() : undefined;
+    let sourceId = replace?.id ?? '';
     let loadId = '';
     try {
-        const statusKeep = statusLeftOut.value ? add.statusKeep : undefined;
-        if (add.replace) {
-            await patchAddressSource(sourceId, { mapping: add.mapping, status_keep: statusKeep ?? null });
+        if (replace) {
+            await patchAddressSource(sourceId, { mapping, status_keep: statusKeep ?? null });
         } else {
             const src = await createAddressSource({
-                kind: add.kind, name: add.name.trim(), mode: add.mode,
-                url: add.mode === 'url' ? add.url.trim() : undefined,
-                refresh_hours: add.mode === 'url' ? add.refreshHours : undefined,
-                mapping: add.mapping, status_keep: statusKeep,
-                data_as_of: add.mode === 'file' && add.asOf ? new Date(add.asOf + 'T12:00:00').toISOString() : undefined,
+                kind, name, mode,
+                url: mode === 'url' ? url : undefined,
+                refresh_hours: mode === 'url' ? refreshHours : undefined,
+                mapping, status_keep: statusKeep,
+                data_as_of: mode === 'file' ? dataAsOf : undefined,
             });
             sourceId = src.id;
         }
-        if (add.mode === 'url') {
+        if (mode === 'url') {
             add.progress = 'Pulling from the web address…';
             const src = await refreshAddressSource(sourceId);
             add.result = `Loaded ${src.record_count.toLocaleString()} records (${src.dropped_count} dropped).`;
         } else {
-            const file = add.file!;
+            const rows = file!.rows;
             const keep = statusKeep ? new Set(statusKeep.map(v => v.toUpperCase())) : null;
             loadId = await startAddressLoad(sourceId);
             let accepted = 0, dropped = 0;
             const reasons: Record<string, number> = {};
-            for (let i = 0; i < file.rows.length; i += LOAD_BATCH) {
+            for (let i = 0; i < rows.length; i += LOAD_BATCH) {
                 const batch: Record<string, unknown>[] = [];
-                for (const r of file.rows.slice(i, i + LOAD_BATCH)) {
-                    const m = applyMapping(add.mapping, r);
+                for (const r of rows.slice(i, i + LOAD_BATCH)) {
+                    const m = applyMapping(mapping, r);
                     if (keep && !keep.has(String(m.status ?? '').trim().toUpperCase())) { dropped++; reasons['status filtered'] = (reasons['status filtered'] ?? 0) + 1; continue; }
                     batch.push(m);
                 }
@@ -1204,9 +1212,9 @@ async function load() {
                     accepted += r.accepted; dropped += r.dropped;
                     for (const [k, v] of Object.entries(r.reasons)) reasons[k] = (reasons[k] ?? 0) + v;
                 }
-                add.progress = `Uploading… ${Math.min(i + LOAD_BATCH, file.rows.length).toLocaleString()} of ${file.rows.length.toLocaleString()} rows`;
+                add.progress = `Uploading… ${Math.min(i + LOAD_BATCH, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} rows`;
             }
-            add.progress = file.rows.length > 100000
+            add.progress = rows.length > 100000
                 ? 'Checking and making it live… a file this big can take a few minutes.'
                 : 'Checking and making it live…';
             // From here on the server decides: commitAndConfirm finds out what became of the load
@@ -1214,7 +1222,7 @@ async function load() {
             const committed = loadId;
             loadId = '';
             const done = await commitAndConfirm(sourceId, committed, {
-                data_as_of: add.asOf ? new Date(add.asOf + 'T12:00:00').toISOString() : undefined,
+                data_as_of: dataAsOf,
                 dropped,
             });
             const why = Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(', ');

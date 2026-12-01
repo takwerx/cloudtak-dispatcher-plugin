@@ -150,6 +150,11 @@ const DIRECTIONS: Record<string, string> = {
 };
 const DIR_SHORT = new Set(Object.values(DIRECTIONS));
 const TYPE_SHORT = new Set(Object.values(STREET_TYPES));
+// The full word of each short type that has one: CRK → CREEK, ST → STREET.
+const TYPE_LONG: Record<string, string> = {};
+for (const [word, short] of Object.entries(STREET_TYPES)) {
+    if (word !== short && word.length > (TYPE_LONG[short] ?? '').length) TYPE_LONG[short] = word;
+}
 const UNIT_WORDS = new Set(['APT', 'APARTMENT', 'UNIT', 'STE', 'SUITE', 'LOT', 'RM', 'ROOM', 'BLDG', 'SPC', 'SPACE', 'TRLR', 'FL', 'FLOOR', '#']);
 
 // Upper-case, drop punctuation, one space between words.
@@ -217,12 +222,40 @@ export function parseQuery(raw: string): ParsedQuery {
     return { kind: 'text', number: null, unit: null, street: normStreet(q), street2: '', words: toks };
 }
 
+// The forms a typed street (already normalised) may be stored in. normStreet shortens a type word
+// only at the end of a name, so the same word is long or short by its place: "Mill Creek" is typed
+// as "MILL CRK" but stored as "MILL CREEK RD", and data that says "Mill Crk Rd" is typed as
+// "MILL CREEK RD". So besides the text as typed: its last type word spelled out ("MILL CREEK"),
+// and the type words inside it shortened ("MILL CRK RD"). The first word is a name and stays.
+export function streetForms(typed: string): string[] {
+    const w = typed.split(' ').filter(Boolean);
+    let last = w.length - 1;
+    if (last > 0 && DIR_SHORT.has(w[last])) last--;
+    const forms = [typed];
+    if (last > 0 && TYPE_LONG[w[last]]) forms.push(w.map((x, i) => i === last ? TYPE_LONG[x] : x).join(' '));
+    const short = w.map((x, i) => i > 0 && i < last && STREET_TYPES[x] ? STREET_TYPES[x] : x).join(' ');
+    if (short !== w.join(' ')) forms.push(short);
+    return forms;
+}
+
+// The LIKE patterns for a typed street: a stored street starts with one of its forms, with or
+// without a one- or two-letter direction in front ("32ND" finds "W 32ND AVE", "NE 32ND ST").
+// `anyWord` adds a start at any later word ("HWY 191" finds "KENTUCKY HWY 191"). The text comes
+// from normStreet, which leaves no % or _ in it.
+export function streetPatterns(typed: string, anyWord = false): string[] {
+    return streetForms(typed).flatMap(f => [f + '%', '_ ' + f + '%', '__ ' + f + '%', ...(anyWord ? ['% ' + f + '%'] : [])]);
+}
+
 // How well a stored street ("W 32ND AVE") answers what was typed ("32ND", "32ND AVE", "W 32ND"):
 // lower is better, 9 is no match. A leading direction is optional when typing, so "32nd" finds
 // "W 32nd Ave"; a street whose whole name was typed beats one that merely starts with it, so "C"
 // puts "C St" ahead of "Cedar Dr". A typed direction that disagrees with the stored one costs a little.
+// The best of the forms the typed street may be stored in counts (streetForms).
 export function streetScore(stored: string, typed: string): number {
     if (!stored || !typed) return 9;
+    return Math.min(...streetForms(typed).map(f => formScore(stored, f)));
+}
+function formScore(stored: string, typed: string): number {
     const split = (v: string) => {
         const w = v.split(' ');
         const dir = w.length > 1 && DIR_SHORT.has(w[0]) ? w.shift()! : '';
@@ -1288,10 +1321,10 @@ const SELECT_ROW = sql`
     r.name, r.aliases, r.category, r.address, r.lat, r.lon, r.resolved, s.data_as_of AS as_of
 `;
 
-// SQL: the column starts with the typed street, with or without a one- or two-letter direction
-// in front ("32ND" finds "W 32ND AVE", "NE 32ND ST"). Ranking is done after, by streetScore.
-function streetLike(col: ReturnType<typeof sql>, typed: string) {
-    return sql`(${col} LIKE ${typed + '%'} OR ${col} LIKE ${'_ ' + typed + '%'} OR ${col} LIKE ${'__ ' + typed + '%'})`;
+// SQL: the column matches one of the patterns of the typed street (streetPatterns), each a bound
+// value. Ranking is done after, by streetScore.
+function streetLike(col: ReturnType<typeof sql>, typed: string, anyWord = false) {
+    return sql`(${sql.join(streetPatterns(typed, anyWord).map(p => sql`${col} LIKE ${p}`), sql` OR `)})`;
 }
 
 const streetsOf = (r: { streets: unknown }): string[] => unwrap<string[]>(r.streets, []);
@@ -1306,7 +1339,7 @@ async function localSuggest(config: ConfigStateless, raw: string, settings: Addr
         const rows = await query<RowOut>(config, sql`
             SELECT ${SELECT_ROW} FROM dispatcher_address_rows r JOIN dispatcher_address_sources s ON s.id = r.source_id
             WHERE r.active AND r.kind = 'points' AND r.house_number = ${pq.number}
-              AND (${streetLike(sql`r.street`, pq.street)} OR r.street LIKE ${'% ' + pq.street + '%'})
+              AND ${streetLike(sql`r.street`, pq.street, true)}
               ${pq.unit ? sql`AND (r.unit IS NULL OR upper(r.unit) = ${pq.unit})` : sql``}
             ORDER BY length(r.street), r.unit NULLS FIRST LIMIT 400
         `);

@@ -19,6 +19,23 @@
                 An event's own report opens from its Report button while that event is open.
             </div>
 
+            <!-- The saved settings did not load: nothing shared can be changed until they do. -->
+            <div
+                v-if='settingsState === "failed"'
+                class='alert alert-danger d-flex align-items-center gap-2 py-1 px-2 small mb-0'
+                data-test='settings-load-failed'
+            >
+                <span class='flex-grow-1'>Could not load the saved settings. Nothing can be changed until they load.</span>
+                <button
+                    class='btn btn-sm btn-outline-secondary flex-shrink-0'
+                    type='button'
+                    data-test='settings-retry'
+                    @click='loadSettings'
+                >
+                    Retry
+                </button>
+            </div>
+
             <!-- Display Mode: one monitor (windows over the map) or several (the workspace window). Per computer:
                  any dispatcher sets it, it is remembered in this browser and changes nothing for anyone else. -->
             <div>
@@ -85,7 +102,7 @@
                                 v-model='callerOnMarkers'
                                 class='form-check-input'
                                 type='checkbox'
-                                :disabled='savingCaller'
+                                :disabled='!settingsReady || savingCaller'
                                 @change='saveCallerOnMarkers'
                             >
                             <label
@@ -126,6 +143,7 @@
                                 v-model='agency.name'
                                 type='text'
                                 class='form-control form-control-sm border'
+                                :disabled='!settingsReady'
                                 placeholder='e.g. New Hanover Co PS Comms'
                             >
                         </label>
@@ -134,6 +152,7 @@
                                 v-model='agency.id'
                                 type='text'
                                 class='form-control form-control-sm border'
+                                :disabled='!settingsReady'
                                 placeholder='e.g. FDID / ORI'
                             >
                         </label>
@@ -148,6 +167,8 @@
                                 type='file'
                                 accept='image/*'
                                 class='form-control form-control-sm border flex-grow-1'
+                                data-test='agency-logo-file'
+                                :disabled='!settingsReady'
                                 @change='onLogoFile'
                             >
                             <button
@@ -155,6 +176,7 @@
                                 class='btn btn-sm btn-link text-danger p-0 text-decoration-none'
                                 title='Remove logo'
                                 aria-label='Remove logo'
+                                :disabled='!settingsReady'
                                 @click='agency.logo = null'
                             >
                                 <IconX
@@ -172,7 +194,8 @@
                         <div class='d-flex gap-2'>
                             <button
                                 class='btn btn-sm btn-outline-secondary'
-                                :disabled='savingAgency'
+                                data-test='agency-save'
+                                :disabled='!settingsReady || savingAgency'
                                 @click='saveAgency'
                             >
                                 <span
@@ -210,7 +233,7 @@
                                 class='form-check-input'
                                 type='checkbox'
                                 data-test='cjis-enabled'
-                                :disabled='!isAdmin || savingCjis'
+                                :disabled='!isAdmin || !settingsReady || savingCjis'
                                 @change='saveCjisEnabled'
                             >
                             <label
@@ -225,7 +248,7 @@
                                 maxlength='300'
                                 class='form-control form-control-sm border'
                                 data-test='cjis-text'
-                                :disabled='!isAdmin || savingCjis'
+                                :disabled='!isAdmin || !settingsReady || savingCjis'
                                 :placeholder='CJIS_REMINDER_DEFAULT_TEXT'
                                 @keyup.enter='saveCjisText'
                             >
@@ -235,7 +258,7 @@
                                 class='btn btn-sm btn-outline-secondary'
                                 type='button'
                                 data-test='cjis-save'
-                                :disabled='!isAdmin || savingCjis'
+                                :disabled='!isAdmin || !settingsReady || savingCjis'
                                 @click='saveCjisText'
                             >
                                 <span
@@ -298,7 +321,7 @@
                                     type='button'
                                     class='btn btn-sm p-0 border-0 bg-transparent text-white lh-1'
                                     :title='`Remove ${g}`'
-                                    :disabled='savingGroups'
+                                    :disabled='!settingsReady || savingGroups'
                                     @click='removeGroup(g)'
                                 ><IconX
                                     :size='14'
@@ -307,7 +330,7 @@
                             </span>
                         </div>
                         <div
-                            v-else
+                            v-else-if='settingsReady'
                             class='text-muted small'
                         >
                             No groups listed: everyone can use the Dispatcher.
@@ -321,7 +344,7 @@
                                 placeholder='TAK group name'
                                 maxlength='200'
                                 data-test='allowed-group-input'
-                                :disabled='!isAdmin || savingGroups'
+                                :disabled='!isAdmin || !settingsReady || savingGroups'
                                 @keyup.enter='addGroup'
                             >
                             <datalist id='dispatcherAllowedGroupChoices'>
@@ -335,7 +358,7 @@
                                 type='button'
                                 class='btn btn-sm btn-primary'
                                 data-test='allowed-group-add'
-                                :disabled='!isAdmin || savingGroups || !newGroup.trim()'
+                                :disabled='!isAdmin || !settingsReady || savingGroups || !newGroup.trim()'
                                 @click='addGroup'
                             >
                                 Add
@@ -379,7 +402,7 @@
                                 class='form-check-input'
                                 type='checkbox'
                                 data-test='operator-numbers'
-                                :disabled='!isAdmin || savingOperatorNumbers'
+                                :disabled='!isAdmin || !settingsReady || savingOperatorNumbers'
                                 @change='saveOperatorNumbers'
                             >
                             <label
@@ -424,7 +447,7 @@
                                 class='form-select form-select-sm border'
                                 style='width: auto'
                                 data-test='closed-minutes'
-                                :disabled='!isAdmin || savingClosed'
+                                :disabled='!isAdmin || !settingsReady || savingClosed'
                                 @change='saveClosedMinutes'
                             >
                                 <option
@@ -501,6 +524,12 @@ const emit = defineEmits<{
 // CloudTAK system admin (profile flag). Gates the CJIS reminder, employee numbers, the closed-marker
 // window and the incident types (IncidentTypesSettings); the server refuses those writes for anyone else anyway.
 const isAdmin = ref(false);
+
+// The read of the saved settings. Until it is 'ready' the editors below show defaults, not what is
+// stored, so none of them may save: one group added to a list that never loaded would replace the
+// whole stored list, and Save header would wipe the stored agency name, ID and logo.
+const settingsState = ref<'loading' | 'ready' | 'failed'>('loading');
+const settingsReady = computed(() => settingsState.value === 'ready');
 
 // ── Caller details on markers (deployment-shared; default on) ──
 const callerOnMarkers = ref(true);
@@ -652,6 +681,7 @@ const savingGroups       = ref(false);
 const groupsError        = ref('');
 
 async function saveAllowedGroups(next: string[]) {
+    if (!settingsReady.value) return;
     savingGroups.value = true;
     groupsError.value = '';
     try {
@@ -665,6 +695,7 @@ async function saveAllowedGroups(next: string[]) {
 }
 
 async function addGroup() {
+    if (!settingsReady.value) return;
     const next = withGroup(allowedGroups.value, newGroup.value);
     if (!next) {
         if (newGroup.value.trim()) groupsError.value = 'That group is already in the list, or the list is full.';
@@ -685,6 +716,7 @@ const agencySaved  = ref(false);
 const agencyError  = ref('');
 
 async function saveAgency() {
+    if (!settingsReady.value) return;
     savingAgency.value = true;
     agencyError.value = '';
     try {
@@ -724,11 +756,9 @@ function onLogoFile(ev: Event) {
     img.src = url;
 }
 
-onMounted(async () => {
-    isSystemAdmin().then(async (admin) => {
-        isAdmin.value = admin;
-        if (admin) { try { myGroups.value = await getAccessGroups(); } catch { /* typing a name still works */ } }
-    });
+// Read the saved settings into the editors. Also what Retry runs after a failed read.
+async function loadSettings() {
+    settingsState.value = 'loading';
     try {
         const s = await getDispatcherSettings();
         callerOnMarkers.value = s.caller_on_markers !== false;
@@ -747,6 +777,17 @@ onMounted(async () => {
             agency.id   = saved.id ?? '';
             agency.logo = saved.logo ?? null;
         }
-    } catch { /* older server without settings route — editors start blank */ }
+        settingsState.value = 'ready';
+    } catch {
+        settingsState.value = 'failed';
+    }
+}
+
+onMounted(() => {
+    isSystemAdmin().then(async (admin) => {
+        isAdmin.value = admin;
+        if (admin) { try { myGroups.value = await getAccessGroups(); } catch { /* typing a name still works */ } }
+    });
+    void loadSettings();
 });
 </script>
