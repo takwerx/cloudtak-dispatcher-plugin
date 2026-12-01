@@ -900,8 +900,7 @@ async function saveResponders() {
     const toRemove    = prevUids.filter(uid => !pendingVehicleUids.value.includes(uid));
     try {
         for (const vehUid of toRemove) {
-            const respUid = vehicleResponseUids.value.get(vehUid);
-            if (respUid) await deleteVehicleResponse(respUid);
+            if (vehicleResponseUids.value.has(vehUid)) await deleteVehicleResponse(incidentUid, vehUid);
         }
         for (const vehUid of toAdd) {
             const veh = props.vehicles.find(v => v.uid === vehUid);
