@@ -41,3 +41,13 @@ test('glob 10 (cannot run on minimatch 11) is not in the lockfile', () => {
         }
     }
 });
+
+test('glob is held at 13.0.7 or newer (Platform alert, build-time package)', () => {
+    assert.equal(pkg.overrides?.glob, '^13.0.7');
+    for (const [path, p] of Object.entries<{ version: string }>(lock.packages)) {
+        if (path === 'node_modules/glob' || path.endsWith('/node_modules/glob')) {
+            assert.ok(major(p.version) > 13 || (major(p.version) === 13 && (minor(p.version) > 0 || patch(p.version) >= 7)),
+                `${path} is ${p.version}; needs 13.0.7 or newer`);
+        }
+    }
+});
