@@ -67,6 +67,15 @@ test('fields that are not address fields are ignored, however many', () => {
     assert.equal(s.toDbRow('points', extra).row.label, '5 Elm St');
 });
 
+test('every field a file can be mapped to is kept when a row is read (a new mappable field must be added to the kept list)', () => {
+    for (const kind of ['points', 'intersections', 'places']) {
+        for (const field of Object.keys(s.FIELD_GUESSES[kind])) {
+            const kept = s.clipInRow({ [field]: 'x' });
+            assert.ok(field in kept, `${kind}: the field ${field} would be dropped before the row is shaped`);
+        }
+    }
+});
+
 test('a row that is not an object does not throw', () => {
     assert.equal(s.toDbRow('points', null as any).row, null);
     assert.equal(s.toDbRow('places', 'text' as any).row, null);
