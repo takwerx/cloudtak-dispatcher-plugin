@@ -125,18 +125,20 @@ async function requireDispatcherAccess(config: ConfigStateless, req: any): Promi
 // ── Public geocoder allowance ───────────────────────────────────────────────────
 // Every lookup that goes to the public geocoder (OpenStreetMap Nominatim) leaves from this server's one
 // address, and its usage policy allows about one request a second from one address. Without a limit, one
-// signed-in user could get the whole server blocked for everybody. So each user has a small allowance
-// (a burst of 20, then one more every 2 seconds) and the server as a whole stays at the public policy
-// (a burst of 30, then one a second). Over the allowance a lookup gets no public results (local results are
+// signed-in user could get the whole server blocked for everybody (seen on a test box: two quick bursts of
+// 20 lookups and OpenStreetMap began answering with a block page, HTTP 629). So the server as a
+// whole stays at the public policy (a burst of 3, then one a second), and each user has a smaller share
+// (a burst of 8, then one more every 4 seconds), so one user cannot use up the allowance of the others.
+// Typing an address takes a handful of lookups. Over the allowance a lookup gets no public results (local results are
 // still returned) and the answer says `limited: true`. Nothing errors, because the form falls back to the
 // TAK-CAD proxy on any error and that would only ask the geocoder again. Both proxies draw on the same
 // allowance: the counters live on globalThis because CloudTAK loads each route file on its own. The same
 // block is in plugin-addressing.ts and plugin-takcad.ts; plugin/test/osm-limit-server.test.ts fails if
 // the two copies differ, and cuts this block out of the real file and runs it.
 // <osm-limit>
-const OSM_USER_BURST = 20;
-const OSM_USER_REFILL_MS = 2000;
-const OSM_ALL_BURST = 30;
+const OSM_USER_BURST = 8;
+const OSM_USER_REFILL_MS = 4000;
+const OSM_ALL_BURST = 3;
 const OSM_ALL_REFILL_MS = 1000;
 const OSM_MAX_USERS = 2000;
 const OSM_IDLE_MS = 10 * 60 * 1000;

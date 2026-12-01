@@ -429,9 +429,11 @@ test('TAK-CAD: each route checks the sign-in once per request, and still refuses
 })
 
 // ops #1599: one signed-in user must not be able to send the server's whole allowance of public geocoder
-// lookups (OpenStreetMap allows about one a second from one address). Over the allowance the answer is empty
-// and says limited, never an error: the form falls back to the geocode proxy on any error.
-test('geocode proxies: one user gets a burst of 20 lookups across both routes, then none; others are not held back', async () => {
+// lookups (OpenStreetMap allows about one a second from one address and answered a test box's bursts with a
+// block page). Over the allowance the answer is empty and says limited, never an error: the form falls back
+// to the geocode proxy on any error. The per-person share and the refill over time are in
+// plugin/test/osm-limit-server.test.ts (a clock it can move); this is the real routes.
+test('geocode proxies: a burst across both routes sends 3 lookups on and answers the rest as limited, never as an error', async () => {
     const routes = await loadRoutes()
     const realFetch = globalThis.fetch
     let upstream = 0
@@ -443,17 +445,21 @@ test('geocode proxies: one user gets a burst of 20 lookups across both routes, t
             const geo = i % 2 === 0
             answers.push(await callRoute(routes[geo ? 'GET /takcad/geocode' : 'GET /takcad/geocode/reverse'], { q: 'Main St', lat: '44.5', lon: '-123.2' }))
         }
-        assert.equal(upstream, 20, 'only 20 lookups left the server')
+        assert.ok(upstream >= 3 && upstream <= 4, `only the burst left the server (${upstream})`)
         assert.ok(answers.every(a => a.status === 200), 'never an error status')
-        assert.equal(answers.filter(a => a.body.limited === true).length, 5)
+        assert.equal(answers.filter(a => a.body.limited === true).length, 25 - upstream)
         assert.deepEqual(answers[24].body, { suggestions: [], limited: true })
         assert.deepEqual(answers[23].body, { suggestion: null, limited: true })
         assert.equal(answers[0].body.limited, undefined, 'a normal answer carries no flag')
-        // Another person has an allowance of their own.
+        // The server-wide allowance is shared: another person asking right then is limited too ...
         signIn('agency100@x')
+        assert.equal((await callRoute(routes['GET /takcad/geocode'], { q: 'Main St' })).body.limited, true)
+        const before = upstream
+        // ... and once it has refilled (a fresh start here), their own share lets them through.
+        globalThis[Symbol.for('dispatcher.osm-allowance')] = undefined
         const other = await callRoute(routes['GET /takcad/geocode'], { q: 'Main St' })
         assert.equal(other.body.limited, undefined)
-        assert.equal(upstream, 21)
+        assert.equal(upstream, before + 1)
         // A request with no sign-in is still refused, not counted.
         globalThis.__caller = undefined
         assert.equal((await callRoute(routes['GET /takcad/geocode'], { q: 'Main St' })).status, 401)

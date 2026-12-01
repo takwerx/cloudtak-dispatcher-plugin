@@ -47,39 +47,58 @@ const reset = () => {
     w.auth = null;
 };
 const takeAll = (key: string, n: number, now = 0) => { let ok = 0; for (let i = 0; i < n; i++) if (m.osmTake(key, now)) ok++; return ok; };
+// The server-wide bucket full before every lookup, to look at the per-user limit alone.
+const freeAll = (now = 0) => { const a = m.osmState().all; a.tokens = m.OSM_ALL_BURST; a.at = now; };
+const takeUserOnly = (key: string, n: number, now = 0) => { let ok = 0; for (let i = 0; i < n; i++) { freeAll(now); if (m.osmTake(key, now)) ok++; } return ok; };
 
-test('a user gets a burst of 20 lookups, then the 21st is refused', () => {
+test('a user gets a burst of 8 lookups, then the 9th is refused', () => {
     reset();
-    assert.equal(takeAll('u:a@x', 25), m.OSM_USER_BURST);
+    assert.equal(m.OSM_USER_BURST, 8);
+    assert.equal(takeUserOnly('u:a@x', 25), m.OSM_USER_BURST);
+    freeAll();
     assert.equal(m.osmTake('u:a@x', 0), false);
 });
 
-test('the allowance comes back with time: one more lookup every 2 seconds', () => {
+test('the allowance comes back with time: one more lookup every 4 seconds', () => {
     reset();
-    takeAll('u:a@x', 25);
-    assert.equal(m.osmTake('u:a@x', 1000), false, 'half a refill is not enough');
-    assert.equal(m.osmTake('u:a@x', 2000), true, 'one lookup is back after 2 seconds');
-    assert.equal(m.osmTake('u:a@x', 2000), false, 'only one');
-    assert.equal(m.osmTake('u:a@x', 2000 + 2 * m.OSM_USER_REFILL_MS), true);
+    takeUserOnly('u:a@x', 25);
+    freeAll(2000); assert.equal(m.osmTake('u:a@x', 2000), false, 'half a refill is not enough');
+    freeAll(4000); assert.equal(m.osmTake('u:a@x', 4000), true, 'one lookup is back after 4 seconds');
+    freeAll(4000); assert.equal(m.osmTake('u:a@x', 4000), false, 'only one');
+    freeAll(4000 + 2 * m.OSM_USER_REFILL_MS); assert.equal(m.osmTake('u:a@x', 4000 + 2 * m.OSM_USER_REFILL_MS), true);
     // a long quiet time refills to the burst and no further
-    assert.equal(takeAll('u:a@x', 40, 10 * 60 * 1000), m.OSM_USER_BURST);
+    assert.equal(takeUserOnly('u:a@x', 40, 10 * 60 * 1000), m.OSM_USER_BURST);
 });
 
-test('one user using up the allowance does not stop another user (under the server-wide limit)', () => {
+test('the server as a whole stays at the public policy: a burst of 3, then one a second', () => {
     reset();
-    m.osmState().all.tokens = 1000; // look at the per-user limit alone
-    assert.equal(takeAll('u:flood@x', 100), m.OSM_USER_BURST);
-    assert.equal(m.osmTake('u:quiet@x', 0), true);
-});
-
-test('the server as a whole stays at the public policy: a burst of 30, then one a second', () => {
-    reset();
+    assert.equal(m.OSM_ALL_BURST, 3);
     let ok = 0;
     for (let i = 0; i < 10; i++) ok += takeAll(`u:user${i}@x`, 10); // ten people, ten lookups each, all at once
     assert.equal(ok, m.OSM_ALL_BURST);
     assert.equal(m.osmTake('u:fresh@x', 0), false, 'a fresh user is held back by the server-wide limit');
+    assert.equal(m.osmTake('u:fresh@x', 500), false, 'half a second is not enough');
     assert.equal(m.osmTake('u:fresh@x', m.OSM_ALL_REFILL_MS), true, 'one a second after that');
     assert.equal(m.osmTake('u:other@x', m.OSM_ALL_REFILL_MS), false);
+});
+
+test('over any 60 seconds the whole server sends OpenStreetMap at most 3 + 60 lookups, whoever asks', () => {
+    reset();
+    let sent = 0;
+    for (let ms = 0; ms < 60000; ms += 100) for (let u = 0; u < 20; u++) if (m.osmTake(`u:u${u}@x`, ms)) sent++; // twenty people ask ten times a second
+    assert.ok(sent <= m.OSM_ALL_BURST + 60, `sent ${sent}`);
+    assert.ok(sent >= 55, `and it does use the allowance: ${sent}`);
+});
+
+test('one user hammering the server cannot use up the allowance of the others', () => {
+    reset();
+    let flood = 0, quiet = 0, quietAsked = 0;
+    for (let ms = 0; ms < 120000; ms += 250) {
+        if (m.osmTake('u:flood@x', ms)) flood++; // four lookups a second, for two minutes
+        if (ms % 10000 === 0) { quietAsked++; if (m.osmTake(`u:quiet${(ms / 10000) % 3}@x`, ms + 125)) quiet++; } // three people, one lookup each 10 s
+    }
+    assert.ok(flood <= m.OSM_USER_BURST + 120 / 4 + 1, `the flooder got ${flood}`);
+    assert.equal(quiet, quietAsked, 'every quiet user lookup went through');
 });
 
 test('a refused lookup is not counted against anyone', () => {
@@ -106,19 +125,19 @@ test('a clock that goes backwards never hands out extra lookups', () => {
 test('osmAllow counts per signed-in person, ignoring upper and lower case, and per resource token', () => {
     reset();
     let ok = 0;
-    for (let i = 0; i < 30; i++) if (m.osmAllow({}, m.callerOf({ email: 'Dispatcher@Example.org', is_admin: () => false }))) ok++;
+    for (let i = 0; i < 30; i++) { freeAll(); if (m.osmAllow({}, m.callerOf({ email: 'Dispatcher@Example.org', is_admin: () => false }))) ok++; }
     assert.equal(ok, m.OSM_USER_BURST);
-    assert.equal(m.osmAllow({}, m.callerOf({ email: 'dispatcher@example.org' })), false, 'the same person in another spelling shares one allowance');
-    assert.equal(m.osmAllow({}, m.callerOf({ email: 'someone.else@example.org' })), true);
-    assert.equal(m.osmAllow({}, m.callerOf({ type: 'layer', id: 7 })), true, 'a resource token is one caller of its own');
+    freeAll(); assert.equal(m.osmAllow({}, m.callerOf({ email: 'dispatcher@example.org' })), false, 'the same person in another spelling shares one allowance');
+    freeAll(); assert.equal(m.osmAllow({}, m.callerOf({ email: 'someone.else@example.org' })), true);
+    freeAll(); assert.equal(m.osmAllow({}, m.callerOf({ type: 'layer', id: 7 })), true, 'a resource token is one caller of its own');
 });
 
 test('osmAllow for a request the access gate never saw still counts (one shared allowance), and never throws', () => {
     reset();
     let ok = 0;
-    for (let i = 0; i < 30; i++) if (m.osmAllow({}, {})) ok++;
+    for (let i = 0; i < 30; i++) { freeAll(); if (m.osmAllow({}, {})) ok++; }
     assert.equal(ok, m.OSM_USER_BURST);
-    assert.equal(m.osmAllow({}, undefined), false);
+    freeAll(); assert.equal(m.osmAllow({}, undefined), false);
 });
 
 test('the access gate keeps the caller of each request, so the allowance never checks the token a second time', () => {
