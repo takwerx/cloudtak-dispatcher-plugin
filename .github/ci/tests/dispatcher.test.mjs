@@ -300,6 +300,7 @@ const callRoute = async (handler, query) => {
 const signIn = (email) => { globalThis.__caller = { email, is_admin: () => globalThis.__profiles[email]?.system_admin === true } }
 
 beforeEach(() => {
+    globalThis[Symbol.for('dispatcher.osm-allowance')] = undefined   // the public geocoder allowance starts full (ops #1599)
     globalThis.__tak = { clients: [], requests: [] }
     globalThis.__limit = undefined
     globalThis.__groupsByCert = {}
@@ -424,6 +425,44 @@ test('TAK-CAD: each route checks the sign-in once per request, and still refuses
             const out = await callRoute(routes[r], queryFor(r, { q: 'Main St', lat: '44.5', lon: '-123.2', connection: 5 }))
             assert.equal(out.status, 401, `${r} refuses a request with no sign-in`)
         }
+    } finally { globalThis.fetch = realFetch }
+})
+
+// ops #1599: one signed-in user must not be able to send the server's whole allowance of public geocoder
+// lookups (OpenStreetMap allows about one a second from one address). Over the allowance the answer is empty
+// and says limited, never an error: the form falls back to the geocode proxy on any error.
+test('geocode proxies: one user gets a burst of 20 lookups across both routes, then none; others are not held back', async () => {
+    const routes = await loadRoutes()
+    const realFetch = globalThis.fetch
+    let upstream = 0
+    globalThis.fetch = async () => { upstream++; return { ok: true, status: 200, json: async () => [], text: async () => '[]' } }
+    try {
+        signIn('plain@x')
+        const answers = []
+        for (let i = 0; i < 25; i++) {
+            const geo = i % 2 === 0
+            answers.push(await callRoute(routes[geo ? 'GET /takcad/geocode' : 'GET /takcad/geocode/reverse'], { q: 'Main St', lat: '44.5', lon: '-123.2' }))
+        }
+        assert.equal(upstream, 20, 'only 20 lookups left the server')
+        assert.ok(answers.every(a => a.status === 200), 'never an error status')
+        assert.equal(answers.filter(a => a.body.limited === true).length, 5)
+        assert.deepEqual(answers[24].body, { suggestions: [], limited: true })
+        assert.deepEqual(answers[23].body, { suggestion: null, limited: true })
+        assert.equal(answers[0].body.limited, undefined, 'a normal answer carries no flag')
+        // Another person has an allowance of their own.
+        signIn('agency100@x')
+        const other = await callRoute(routes['GET /takcad/geocode'], { q: 'Main St' })
+        assert.equal(other.body.limited, undefined)
+        assert.equal(upstream, 21)
+        // A request with no sign-in is still refused, not counted.
+        globalThis.__caller = undefined
+        assert.equal((await callRoute(routes['GET /takcad/geocode'], { q: 'Main St' })).status, 401)
+        // A long typed text is cut before it is sent on.
+        signIn('third@x')
+        let sent = ''
+        globalThis.fetch = async (url) => { sent = String(url); return { ok: true, status: 200, json: async () => [], text: async () => '[]' } }
+        await callRoute(routes['GET /takcad/geocode'], { q: 'x'.repeat(5000) })
+        assert.ok(sent.length < 600, `a 5000 character text was sent on whole (${sent.length})`)
     } finally { globalThis.fetch = realFetch }
 })
 
