@@ -202,8 +202,8 @@ const OLDER_READS = ['getIncidents', 'getPerson', 'getVehicle'];
 const TAKCAD_FUNCTIONS: Record<'GET' | 'PUT' | 'POST' | 'DELETE', string[]> = {
     GET: ['getIncidentMetadata', 'getIncident', 'getIncidentTypes', 'getVehicles', 'getVehicleTypes', 'getPersonnel', 'getRoles', ...OLDER_READS],
     PUT: ['insertIncident', 'insertVehicle', 'insertVehicleResponse', 'insertPerson'],
-    POST: ['updateIncident', 'updateVehicle', 'updatePerson', 'deleteVehicleResponse'],
-    DELETE: ['deleteIncident', 'deleteVehicle', 'deletePerson'],
+    POST: ['updateIncident', 'updateVehicle', 'updatePerson'],
+    DELETE: ['deleteIncident', 'deleteVehicle', 'deletePerson', 'deleteVehicleResponse'],
 };
 function checkTakcadFunction(method: 'GET' | 'PUT' | 'POST' | 'DELETE', fn: string): void {
     if (!TAKCAD_FUNCTIONS[method].includes(fn)) throw new Err(400, null, 'That TAK-CAD function is not available here');
@@ -216,6 +216,23 @@ function checkTakcadFunction(method: 'GET' | 'PUT' | 'POST' | 'DELETE', fn: stri
 // TAK-CAD plugin (onDeleteData) and the object is deleted. DELETE has no body, so the header is sent on its own.
 function takcadDeleteInit(): { method: 'DELETE'; headers: Record<string, string> } {
     return { method: 'DELETE', headers: { Accept: 'application/json', 'Content-Type': 'application/json' } };
+}
+// The query TAK Server gets for a DELETE. Removing a vehicle from an incident (deleteVehicleResponse) is answered
+// by the TAK-CAD plugin only when the call names the incident and the vehicle. The call the screen used before,
+// a POST with the response uid, was answered 200 and did nothing, and a DELETE with the response uid did nothing
+// either (ops #1624, checked on a real TAK Server 5.8 with the TAK-CAD plugin). The other deletes take one uid.
+function takcadDeleteParams(q: { fn: string; uid?: string; incidentUid?: string; vehicleUid?: string }): URLSearchParams {
+    const params = new URLSearchParams();
+    params.set('fn', q.fn);
+    if (q.fn === 'deleteVehicleResponse') {
+        if (!q.incidentUid || !q.vehicleUid) throw new Err(400, null, 'deleteVehicleResponse needs incidentUid and vehicleUid');
+        params.set('incidentUid', q.incidentUid);
+        params.set('vehicleUid', q.vehicleUid);
+    } else {
+        if (!q.uid) throw new Err(400, null, `${q.fn} needs uid`);
+        params.set('uid', q.uid);
+    }
+    return params;
 }
 // </takcad-allow-pure>
 
@@ -438,7 +455,9 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         description: 'Proxy a TAK-CAD delete (fn + uid) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),
-            uid: Type.String(),
+            uid: Type.Optional(Type.String()),
+            incidentUid: Type.Optional(Type.String()),
+            vehicleUid: Type.Optional(Type.String()),
             connection: Type.Optional(Type.Integer()),
         }),
         res: Type.Any(),
@@ -447,11 +466,9 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             await requireDispatcherAccess(config, req);
             checkTakcadFunction('DELETE', String(req.query.fn));
 
-            const api = await takServerApi(config, req);
+            const params = takcadDeleteParams(req.query);
 
-            const params = new URLSearchParams();
-            params.set('fn', String(req.query.fn));
-            params.set('uid', String(req.query.uid));
+            const api = await takServerApi(config, req);
 
             const data = await api.fetch(new URL(`${TAKCAD_BASE}?${params.toString()}`, String(config.server.api)), takcadDeleteInit());
             res.json(data ?? { status: 200, message: 'deleted' });

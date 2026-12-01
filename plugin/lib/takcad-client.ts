@@ -6,7 +6,7 @@
  *
  * GET  /api/marti/plugins/takcad/submit?fn=<method>[&uid=<uid>]
  * PUT  /api/marti/plugins/takcad/submit/result?fn=<method>   (JSON body)
- * DEL  /api/marti/plugins/takcad/submit?fn=<method>&uid=<uid>
+ * DEL  /api/marti/plugins/takcad/submit?fn=<method>&uid=<uid>   (deleteVehicleResponse: &incidentUid=&vehicleUid= instead of uid)
  */
 
 import { std } from '../../../src/std.ts';
@@ -51,8 +51,9 @@ async function cadUpdate(fn: string, uid: string, body: unknown): Promise<Respon
     return { success: true, result: null, warnings: [], errors: [] };
 }
 
-async function cadDelete(fn: string, uid: string): Promise<void> {
-    const qs = new URLSearchParams({ fn, uid });
+// `ids` is the uid of the object, or the named ids for a delete that needs more than one (deleteVehicleResponse).
+async function cadDelete(fn: string, ids: string | Record<string, string>): Promise<void> {
+    const qs = new URLSearchParams({ fn, ...(typeof ids === 'string' ? { uid: ids } : ids) });
     await std(`${BASE}?${qs.toString()}`, { method: 'DELETE' });
 }
 
@@ -74,7 +75,8 @@ export const getVehicleTypes  = ()                 => cadGet<VehicleType[]>('get
 // Vehicle-to-incident assignment uses a separate VehicleResponseMetadata DTO —
 // NOT updateIncident.vehicleUidsRequested (the server ignores that field on update).
 // insertVehicleResponse → PUT /submit/result (onSubmitDataWithResult).
-// deleteVehicleResponse → POST /submit?uid= (onUpdateData — DELETE bridge is broken).
+// deleteVehicleResponse → DELETE /submit?incidentUid=&vehicleUid= (named by the two ids, NOT by the response uid:
+// a POST or a DELETE with the response uid is answered 200 and the vehicle stays on the incident, ops #1624).
 export interface VehicleResponseMetadata {
     uid:            string;
     callsign:       string;
@@ -85,7 +87,7 @@ export interface VehicleResponseMetadata {
     arrivalTime:    string | null;
 }
 export const insertVehicleResponse = (r: VehicleResponseMetadata) => cadPut<ResponseMessage>('insertVehicleResponse', r);
-export const deleteVehicleResponse = (uid: string)                => cadUpdate('deleteVehicleResponse', uid, {});
+export const deleteVehicleResponse = (incidentUid: string, vehicleUid: string) => cadDelete('deleteVehicleResponse', { incidentUid, vehicleUid });
 
 // ── Personnel ────────────────────────────────────────────────────────────────
 export const getPersonnel   = ()                => cadGet<PersonRef[]>('getPersonnel');
