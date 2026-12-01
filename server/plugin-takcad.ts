@@ -123,6 +123,26 @@ async function requireDispatcherAccess(config: ConfigStateless, req: any): Promi
 // Path segment 'takcad' → "no plugin with class name takcad is currently installed".
 const TAKCAD_BASE = '/Marti/api/plugins/tak.server.plugins.TakCadServerPlugin/submit';
 
+// The TAK-CAD functions this plugin calls, per kind of call. The TAK-CAD server plugin has more
+// (insertNote, deleteNote, setVehicleCallsign, getVehicleByCallsign): through them any dispatcher could
+// add a note to any incident under another person's name or rename a vehicle's callsign, which the
+// screen never does. plugin/test/takcad-allowlist-server.test.ts checks this list against
+// plugin/lib/takcad-client.ts, so a function the client starts to use fails that test until it is added.
+// Older plugin builds (a browser page can be cached from one) also read getIncidents, getPerson and
+// getVehicle: they are listed as OLDER_READS, they only read.
+// <takcad-allow-pure>
+const OLDER_READS = ['getIncidents', 'getPerson', 'getVehicle'];
+const TAKCAD_FUNCTIONS: Record<'GET' | 'PUT' | 'POST' | 'DELETE', string[]> = {
+    GET: ['getIncidentMetadata', 'getIncident', 'getIncidentTypes', 'getVehicles', 'getVehicleTypes', 'getPersonnel', 'getRoles', ...OLDER_READS],
+    PUT: ['insertIncident', 'insertVehicle', 'insertVehicleResponse', 'insertPerson'],
+    POST: ['updateIncident', 'updateVehicle', 'updatePerson', 'deleteVehicleResponse'],
+    DELETE: ['deleteIncident', 'deleteVehicle', 'deletePerson'],
+};
+function checkTakcadFunction(method: 'GET' | 'PUT' | 'POST' | 'DELETE', fn: string): void {
+    if (!TAKCAD_FUNCTIONS[method].includes(fn)) throw new Err(400, null, 'That TAK-CAD function is not available here');
+}
+// </takcad-allow-pure>
+
 // Nominatim (OpenStreetMap) geocoding — no API key required, better US address coverage.
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
 const NOMINATIM_HEADERS = { 'User-Agent': 'infra-TAK-dispatcher/1.0 (contact@takwerx.com)' };
@@ -170,19 +190,18 @@ async function takServerApi(config: ConfigStateless, req: any): Promise<TAKAPI> 
 
 export default async function router(schema: Schema, config: ConfigStateless) {
     // Forward geocode — CloudTAK's CSP (connect-src 'self') blocks the browser from
-    // calling openrouteservice.org directly, so proxy it through the API host.
+    // calling nominatim.openstreetmap.org directly, so proxy it through the API host.
     await schema.get('/takcad/geocode', {
         name: 'TAK-CAD Geocode',
         group: 'TAKCAD',
         description: 'Proxy an address geocode lookup to Nominatim (OpenStreetMap)',
         query: Type.Object({
-            q: Type.String(),
+            q: Type.String({ maxLength: 200 }),
         }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const qs = new URLSearchParams({ q: String(req.query.q), format: 'json', addressdetails: '1', limit: '5' });
             const r = await fetch(`${NOMINATIM_BASE}/search?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
@@ -210,7 +229,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
 
             const qs = new URLSearchParams({ lat: String(req.query.lat), lon: String(req.query.lon), format: 'json', addressdetails: '1' });
             const r = await fetch(`${NOMINATIM_BASE}/reverse?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
@@ -245,7 +263,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
+            checkTakcadFunction('GET', String(req.query.fn));
 
             const api = await takServerApi(config, req);
 
@@ -280,7 +298,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
+            checkTakcadFunction('POST', String(req.query.fn));
 
             const api = await takServerApi(config, req);
 
@@ -313,7 +331,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
+            checkTakcadFunction('PUT', String(req.query.fn));
 
             const api = await takServerApi(config, req);
 
@@ -342,7 +360,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
+            checkTakcadFunction('DELETE', String(req.query.fn));
 
             const api = await takServerApi(config, req);
 

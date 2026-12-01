@@ -9,16 +9,29 @@ export function sameUnit(a: string, b: string): boolean {
     return !!k && k === unitKey(b);
 }
 
-// The street line with its unit. The unit is added unless the line already ends with it
-// ("125 N MAIN ST APT 1" and unit "1"). It is never looked for inside the line: "1" is also in
-// the house number 125 and "A" in MAIN, and a unit must not be lost to that. A bare unit
+// The words that come before a unit on a street line. The same words as UNIT_WORDS in
+// server/plugin-addressing.ts, which cuts the unit off a typed address with them.
+const UNIT_WORDS = ['APT', 'APARTMENT', 'UNIT', 'STE', 'SUITE', 'LOT', 'RM', 'ROOM', 'BLDG', 'SPC', 'SPACE', 'TRLR', 'FL', 'FLOOR'];
+// The line up to the unit ends with the # sign or a unit word; the unit itself starts with a unit word.
+const AFTER_MARK = new RegExp(`(#\\s*|(^|\\s)(${UNIT_WORDS.join('|')})\\s+)$`);
+const WITH_WORD = new RegExp(`^(${UNIT_WORDS.join('|')})\\s`);
+
+// The street line with its unit. The unit is added unless the line already ends with it after a
+// unit word or the # sign ("125 N MAIN ST APT 1" or "... #1" and unit "1"). The same text alone at
+// the end is not the unit: "450 COUNTY ROAD 4" with unit "4" is "450 COUNTY ROAD 4 #4", and the N
+// of "300 MAIN ST N" is a direction. It is never looked for inside the line either: "1" is also in
+// the house number 125 and "A" in MAIN, and a unit must not be lost to that. A unit typed with
+// its word ("Apt 4") is on the line when the line ends with those words. A bare unit
 // ("421", "4B", "B") gets the # sign, so it is not read as part of the street name; one typed
 // with the sign keeps a single one.
 export function streetWithUnit(street: string, unit: string): string {
     const s = street.trim(), u = unit.trim().replace(/^#\s*/, '');
     if (!u) return s;
     const S = s.toUpperCase(), U = u.toUpperCase();
-    if (S.endsWith(` ${U}`) || S.endsWith(`#${U}`)) return s;
+    if (S.endsWith(U)) {
+        const before = S.slice(0, -U.length);
+        if (AFTER_MARK.test(before) || (WITH_WORD.test(U) && /(^|\s)$/.test(before))) return s;
+    }
     const sign = unit.trim().startsWith('#') || /^(\d[A-Za-z0-9-]*|[A-Za-z])$/.test(u);
     return `${s} ${sign ? '#' : ''}${u}`.trim();
 }

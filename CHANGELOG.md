@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.8.3
+
+Security update for Dispatcher, seven fixes for things that went wrong in some cases, and a cleanup.
+Update to this version when you can. Nothing changes in how you use Dispatcher.
+
+- **Security update for Dispatcher.** The server now checks more of what a browser sends it. Normal use is
+  the same as before. Anything already saved still opens: details, notes, the agency logo and settings
+  saved by an older version are read as they are.
+- **Local Address Data:** **Add source** and **Replace file** are switched off while a file loads, so a
+  load can no longer finish with only part of the file.
+- **Dispatcher Settings and Incident Types:** nothing can be saved until the saved settings have loaded. If
+  they could not be read, the page shows **Retry** instead of letting you save over them.
+- **A note on an incident that was just closed** no longer puts its marker back on the map.
+- **The board refresh** no longer shows an old state after you press On Scene, Close or assign a unit.
+- **Address search:** a street whose last word is a street type (Mill Creek, Valley View, Oak Hill) is found
+  when you type it in full.
+- **A unit** is only taken as part of the street line after a unit word or #, so "450 County Road 4" with
+  unit "4" keeps both.
+- **A typed incident prefix** is kept when you change the Event name.
+- Unused code was removed. Nothing changes in how it works.
+
 ## 1.8.2
 
 Big address loads finish cleanly, the address page is easier to manage, and an admin can choose who gets the

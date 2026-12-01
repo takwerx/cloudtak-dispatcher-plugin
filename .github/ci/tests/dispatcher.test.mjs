@@ -316,7 +316,9 @@ beforeEach(() => {
     }
 })
 
-const queryFor = (_route, extra = {}) => ({ fn: 'getIncidents', uid: 'u-1', ...extra })
+// A function the plugin's own client calls, for each kind of route (the proxy refuses the others).
+const FN_FOR = { GET: 'getIncidentMetadata', POST: 'updateIncident', PUT: 'insertIncident', DELETE: 'deleteIncident' }
+const queryFor = (route, extra = {}) => ({ fn: FN_FOR[String(route).split(' ')[0]] ?? 'getIncidentMetadata', uid: 'u-1', ...extra })
 
 test('TAK-CAD: all four proxy routes are registered', async () => {
     const routes = await loadRoutes()
@@ -373,6 +375,20 @@ test('TAK-CAD: with no connection given, every route still uses the caller\'s ow
     }
 })
 
+test('TAK-CAD: a function the plugin does not use is refused on every route, and nothing reaches TAK Server', async () => {
+    const routes = await loadRoutes()
+    signIn('plain@x')
+    for (const r of ROUTES) {
+        for (const fn of ['insertNote', 'deleteNote', 'setVehicleCallsign', 'getVehicleByCallsign', 'insertRole', 'nothing', '']) {
+            globalThis.__tak = { clients: [], requests: [] }
+            const out = await callRoute(routes[r], queryFor(r, { fn }))
+            assert.equal(out.status, 400, `${r} fn=${fn || '(empty)'}: refused`)
+            assert.deepEqual(globalThis.__tak.requests, [], `${r} fn=${fn}: no request sent to TAK Server`)
+            assert.deepEqual(globalThis.__tak.clients, [], `${r} fn=${fn}: no certificate used`)
+        }
+    }
+})
+
 test('TAK-CAD: a signed-in user who has not logged in to CloudTAK yet is still told so, and a request with no sign-in is refused', async () => {
     const routes = await loadRoutes()
     signIn('notyet@x')
@@ -383,6 +399,41 @@ test('TAK-CAD: a signed-in user who has not logged in to CloudTAK yet is still t
     const anon = await callRoute(routes[ROUTES[0]], queryFor(ROUTES[0], { connection: 5 }))
     assert.equal(anon.status, 401)
     assert.deepEqual(globalThis.__tak.requests, [])
+})
+
+// --- One sign-in check per request (ops #1563) ----------------------------------------------------
+// requireDispatcherAccess already runs Auth.is_auth first. A second call right after it only made every
+// request check the token twice, so a route that does it again is a bug. Still refused with no sign-in.
+
+test('TAK-CAD: each route checks the sign-in once per request, and still refuses a request with none', async () => {
+    const routes = await loadRoutes()
+    const realFetch = globalThis.fetch
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => [], text: async () => '[]' })
+    try {
+        signIn('plain@x')
+        const all = [...ROUTES, 'GET /takcad/geocode', 'GET /takcad/geocode/reverse']
+        for (const r of all) {
+            assert.equal(typeof routes[r], 'function', `${r} is registered`)
+            globalThis.__isAuthCalls = 0
+            const out = await callRoute(routes[r], queryFor(r, { q: 'Main St', lat: '44.5', lon: '-123.2' }))
+            assert.equal(out.status, 200, `${r} works`)
+            assert.equal(globalThis.__isAuthCalls, 1, `${r} checks the sign-in once`)
+        }
+        globalThis.__caller = undefined
+        for (const r of all) {
+            const out = await callRoute(routes[r], queryFor(r, { q: 'Main St', lat: '44.5', lon: '-123.2', connection: 5 }))
+            assert.equal(out.status, 401, `${r} refuses a request with no sign-in`)
+        }
+    } finally { globalThis.fetch = realFetch }
+})
+
+test('every server file: no sign-in check straight after the access check (the three routes files)', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const f of ['plugin-addressing.ts', 'plugin-dispatcher.ts', 'plugin-takcad.ts']) {
+        const src = readFileSync(new URL(`../../../server/${f}`, import.meta.url), 'utf8')
+        assert.ok(!/await requireDispatcherAccess\(config, req\);\s*\n\s*await Auth\.is_auth\(config, req\);/.test(src), `${f}: a route checks the token twice`)
+        assert.ok(!/\}\s*else\s*\{\s*await Auth\.is_auth\(config, req\);/.test(src), `${f}: a settings branch checks the token a second time`)
+    }
 })
 
 // --- Address loads: a big commit the page stops waiting on (#108) -------------------------------

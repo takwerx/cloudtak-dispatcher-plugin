@@ -145,9 +145,14 @@ export function buildNarrative(event: DispatcherEvent, stats: ReportStats, range
     return paras;
 }
 
+// The page quotes its attributes with ', so that is escaped too.
 function esc(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
+
+// The logo as Dispatcher Settings makes it (a PNG drawn through a canvas). Same pattern as the server's
+// AGENCY_LOGO in server/plugin-dispatcher.ts.
+const AGENCY_LOGO = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
 // Self-contained printable document (browser print → PDF is the handoff copy).
 export function buildReportHtml(
@@ -161,8 +166,11 @@ export function buildReportHtml(
     // Dispatcher Settings → Employee Numbers on: add the Call taker # / Dispatcher # rows and the note authors.
     operators = false,
 ): string {
-    // Only render a logo we produced ourselves (canvas-downscaled data URI).
-    const logo = agency?.logo && agency.logo.startsWith('data:image/') ? agency.logo : null;
+    // Only render a logo we produced ourselves (canvas-downscaled PNG data URI). The settings come from the
+    // server as stored, so anything that is not text is left out rather than trusted.
+    const logo = typeof agency?.logo === 'string' && AGENCY_LOGO.test(agency.logo) ? agency.logo : null;
+    const agencyName = typeof agency?.name === 'string' ? agency.name : '';
+    const agencyId = typeof agency?.id === 'string' ? agency.id : '';
     const typeRows = stats.byType
         .map(t => `<tr><td>${esc(t.type)}</td><td class='num'>${t.count}</td><td class='num'>${t.pct}%</td></tr>`)
         .join('');
@@ -236,10 +244,10 @@ export function buildReportHtml(
 <div class='printbar'><button id='rpt-print' onclick='window.print()'>Print / Save as PDF</button></div>
 <div class='rpt-head'>
 <div>
-${agency?.name ? `<div class='agency'>${esc(agency.name)}</div>` : ''}
+${agencyName ? `<div class='agency'>${esc(agencyName)}</div>` : ''}
 <h1>${esc(event.name)} — Dispatch Report</h1>
 <div class='sub'>
-    ${agency?.id ? `Agency ID: ${esc(agency.id)}<br>` : ''}
+    ${agencyId ? `Agency ID: ${esc(agencyId)}<br>` : ''}
     Period: ${esc(fmt(range.start))} to ${esc(fmt(range.end))}<br>
     ${event.delivery === 'broadcast'
         ? `Delivery: broadcast to channel ${esc(event.channel ?? '')}`
@@ -247,7 +255,7 @@ ${agency?.name ? `<div class='agency'>${esc(agency.name)}</div>` : ''}
     Generated ${esc(fmt(new Date()))} by ${esc(generatedBy || 'Dispatcher')}
 </div>
 </div>
-${logo ? `<img class='logo' src='${logo}' alt='Agency logo'>` : ''}
+${logo ? `<img class='logo' src='${esc(logo)}' alt='Agency logo'>` : ''}
 </div>
 
 <h2>Summary</h2>
@@ -296,8 +304,16 @@ export function unitLine(u: AssignedContact, when: (iso: string) => string): str
     return `${u.callsign}${isOffTak(u) ? ' (not on TAK)' : ''}${state}${times ? ` ${times}` : ''}`;
 }
 
+// Excel and Sheets run a cell that starts with = + - @ (or a tab or return) as a formula, and the
+// text here comes from other people: a caller, a note, a unit's callsign from the field. So such a
+// cell gets a ' first, which makes it plain text. A phone number or a plain number is left alone.
+const CSV_PLAIN_NUMBER = /^[+-]?[0-9 ().-]+$/;
+export function csvSafe(s: string): string {
+    return /^[=+\-@\t\r]/.test(s) && !CSV_PLAIN_NUMBER.test(s) ? `'${s}` : s;
+}
+
 function csvCell(v: string | number | null | undefined): string {
-    const s = v == null ? '' : String(v);
+    const s = csvSafe(v == null ? '' : String(v));
     return `"${s.replace(/"/g, '""')}"`;
 }
 

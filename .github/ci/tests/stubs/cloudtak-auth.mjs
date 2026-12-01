@@ -14,7 +14,8 @@ function caller() {
 }
 
 export default class Auth {
-    static async is_auth(_config, _req, _opts = {}) { return caller() }
+    // globalThis.__isAuthCalls counts the sign-in checks a request makes (the test resets it per request).
+    static async is_auth(_config, _req, _opts = {}) { globalThis.__isAuthCalls = (globalThis.__isAuthCalls ?? 0) + 1; return caller() }
 
     static async as_user(_config, _req, _opts = {}) { return caller() }
 

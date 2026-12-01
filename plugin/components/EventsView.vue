@@ -30,6 +30,7 @@
                         class='form-control form-control-sm border text-warning fw-semibold'
                         placeholder='FESTIVAL'
                         maxlength='12'
+                        @input='onPrefixInput'
                     >
                     <div class='form-text small'>
                         Incidents are numbered {{ (form.prefix || 'INC').toUpperCase() }}-001, -002, …
@@ -513,7 +514,8 @@ const form = reactive({
     prefix: '',
 });
 
-// User hasn't touched the prefix field yet → keep deriving it from the name.
+// True once the dispatcher typed a prefix of their own: the name no longer changes it. False at
+// the start, and again when the prefix box is emptied, so the prefix follows the name.
 let prefixDirty = false;
 
 // Derive a prefix from the event name: strip a leading 4-digit year token, uppercase,
@@ -531,6 +533,12 @@ function derivePrefix(name: string): string {
 function onNameInput() {
     if (!prefixDirty) form.prefix = derivePrefix(form.name);
     if (!feedNameDirty) newFeedName.value = form.name.trim();
+}
+
+// An emptied box is not a prefix of their own: the next change to the name fills it again, and
+// Create uses the name's prefix when it is still empty.
+function onPrefixInput(ev: Event) {
+    prefixDirty = (ev.target as HTMLInputElement).value.trim() !== '';
 }
 
 function onFeedNameInput() {

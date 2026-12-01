@@ -485,6 +485,87 @@ function normAllowedGroups(value: unknown): string[] {
 }
 // </allowed-groups-pure>
 
+// ── Settings any dispatcher may write ───────────────────────────────────────────
+// The settings PUT takes the admin-only keys (checked in the route) and the two keys below, and nothing
+// else. Without a list, any signed-in dispatcher could store any key, 400 KB at a time, and change the
+// address settings that plugin-addressing.ts keeps behind its own admin route. Pure (no database) so
+// plugin/test/settings-security-server.test.ts can run it.
+// <settings-pure>
+const ADDRESS_SETTING = 'local_addressing';
+const AGENCY_TEXT_MAX = 200;
+// The logo as Dispatcher Settings makes it: a PNG drawn through a canvas, as a data URI. Nothing else is
+// stored, because the report writes it into an <img src>. Same pattern as plugin/lib/report.ts.
+const AGENCY_LOGO = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+
+// The report header: { name, id, logo }. Name and ID are text (trimmed); the logo is our own PNG or none.
+function normAgency(value: unknown): { name: string; id: string; logo: string | null } {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Err(400, null, 'agency must be a name, an ID and a logo');
+    const v = value as Record<string, unknown>;
+    const text = (x: unknown, what: string): string => {
+        if (x !== null && x !== undefined && typeof x !== 'string') throw new Err(400, null, `${what} must be text`);
+        const t = (x ?? '').trim();
+        if (t.length > AGENCY_TEXT_MAX) throw new Err(400, null, `${what} is too long (${AGENCY_TEXT_MAX} characters max)`);
+        return t;
+    };
+    const name = text(v.name, 'Agency name');
+    const id = text(v.id, 'Agency ID');
+    if (v.logo === null || v.logo === undefined) return { name, id, logo: null };
+    if (typeof v.logo !== 'string' || !AGENCY_LOGO.test(v.logo)) throw new Err(400, null, 'The logo must be a picture chosen in Dispatcher Settings');
+    return { name, id, logo: v.logo };
+}
+
+// The value a dispatcher may store under a key that is not admin-only. Any other key is refused.
+function normOpenSetting(key: string, value: unknown): unknown {
+    if (key === ADDRESS_SETTING) throw new Err(400, null, 'Address settings are changed in Dispatcher Settings, under Local Address Data');
+    if (key === 'caller_on_markers') {
+        if (typeof value !== 'boolean') throw new Err(400, null, 'caller_on_markers must be true or false');
+        return value;
+    }
+    if (key === 'agency') return normAgency(value);
+    throw new Err(400, null, 'Unknown setting');
+}
+// </settings-pure>
+
+// ── Fields a browser sends ──────────────────────────────────────────────────────
+// The Core Event link of an incident is read back by every other dispatcher's browser, which then
+// updates or ends THAT Core Event with its own sign-in. So a browser may not point an incident at
+// someone else's Core Event: the link is set once (by the browser that made the Core Event), looks
+// like an id, and stays (clearing it and setting another would be the same thing, and no plugin
+// build clears it). Text fields get a cap, as notes do.
+// <fields-pure>
+const CORE_EVENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const INCIDENT_TYPE_FIELD_MAX = 200;
+const ADDRESS_FIELD_MAX = 500;
+const DISPATCHER_FIELD_MAX = 120;
+const DETAILS_FIELD_MAX = 20000;
+const EVENT_NAME_MAX = 120;
+const FEED_NAME_MAX = 200;
+const FEED_GUID_MAX = 100;
+
+function nextCoreEventId(current: string | null, sent: string | undefined): string | null {
+    const v = (sent ?? '').trim();
+    if (!v || current) return current;
+    if (!CORE_EVENT_ID.test(v)) throw new Err(400, null, 'That is not a Core Event id');
+    return v;
+}
+
+// The details of an incident. A NEW text is capped; the text already saved is never refused, even if
+// an older plugin build let it grow past the cap. Two buttons send saved details back: an edit that
+// does not touch them sends nothing, and the relocate-to-a-named-place button sends them with the
+// place on the first line (`detailsWithPlace` in plugin/lib/address-form.ts: "Common Place Name: ..."
+// and a new line). A change that is only that line is accepted at any saved length; the line is capped.
+const PLACE_LINE = /^Common Place Name: [^\n]*\n?/;
+const PLACE_LINE_MAX = 400;
+function nextDetails(current: string | null, sent: string | undefined): string | null {
+    if (sent === undefined || sent === null) return current;
+    if (sent === current) return current;
+    const rest = sent.replace(PLACE_LINE, '');
+    if (current !== null && rest === current.replace(PLACE_LINE, '') && sent.length - rest.length <= PLACE_LINE_MAX) return sent;
+    if (sent.length > DETAILS_FIELD_MAX) throw new Err(400, null, `The details are too long (${DETAILS_FIELD_MAX} characters max).`);
+    return sent;
+}
+// </fields-pure>
+
 // ── Notes ───────────────────────────────────────────────────────────────────────
 // A dispatcher's note is sent as its text alone (`note_add`) and added here to the notes the incident
 // has NOW, under the row lock. A browser's copy of the list can be up to a poll old, so sending the
@@ -510,6 +591,38 @@ function withAddedNote(notes: unknown[], text: unknown, now: string): unknown[] 
 // An older plugin build sends the whole list back as `notes`: it may not be longer than the cap either.
 function checkNotesList(list: unknown[] | undefined): void {
     if (list && list.length > NOTES_MAX) throw new Err(400, null, `Too many notes (${NOTES_MAX} max)`);
+}
+
+// That whole list can only ADD notes. The notes the incident has stay as they are, in their order, and
+// each sent entry that is not one of them (same text and same time) goes after them as { text, time }.
+// So an empty or shorter list removes nothing, a changed copy of a stored note changes nothing, and a
+// `by` sent from the browser is not kept. Entries that are not a note with text are ignored.
+function withLegacyNotes(stored: unknown[], sent: unknown[], now: string): unknown[] {
+    const key = (text: string, time: unknown) => `${String(time)}\n${text.trim()}`;
+    const have = new Set<string>();
+    for (const n of stored) {
+        const o = (n ?? {}) as Record<string, unknown>;
+        if (typeof o.text === 'string') have.add(key(o.text, o.time));
+    }
+    const out = [...stored];
+    for (const n of sent) {
+        const o = (n ?? {}) as Record<string, unknown>;
+        const t = typeof o.text === 'string' ? o.text.trim() : '';
+        if (!t || have.has(key(t, o.time))) continue;
+        if (t.length > NOTE_TEXT_MAX) throw new Err(400, null, `That note is too long (${NOTE_TEXT_MAX} characters max). Split it into two notes.`);
+        if (out.length >= NOTES_MAX) throw new Err(400, null, `This incident has the most notes it can keep (${NOTES_MAX}). Close it and open a new incident for what follows.`);
+        const time = typeof o.time === 'string' && o.time.length <= 40 && !Number.isNaN(Date.parse(o.time)) ? o.time : now;
+        have.add(key(t, o.time));
+        have.add(key(t, time));
+        out.push({ text: t, time });
+    }
+    return out;
+}
+
+// The notes sent to the boards: only entries that are a note with text, so one bad stored row cannot
+// break every board that reads `.text`.
+function readableNotes(notes: unknown[]): unknown[] {
+    return notes.filter(n => !!n && typeof n === 'object' && typeof (n as { text?: unknown }).text === 'string');
 }
 // </notes-pure>
 
@@ -722,6 +835,7 @@ interface UnitEntry {
 interface UnitNote { text: string; time: string }
 
 const UNITS_MAX = 100;
+const UNIT_UID_MAX = 200;
 
 function unitTime(v: unknown): string | null {
     return typeof v === 'string' && !Number.isNaN(new Date(v).getTime()) ? v : null;
@@ -774,6 +888,7 @@ function assignUnitsTo(list: UnitEntry[], add: { uid?: string; callsign?: string
         }
         if (!uid || !callsign) throw new Err(400, null, 'A unit needs a uid and a callsign');
         if (callsign.length > 64) throw new Err(400, null, 'Unit callsign is too long (64 characters max)');
+        if (uid.length > UNIT_UID_MAX) throw new Err(400, null, 'Unit id is too long');
         if (liveUnit(next, uid)) continue;
         if (next.length >= UNITS_MAX) throw new Err(400, null, `An incident can have at most ${UNITS_MAX} units`);
         next.push({ uid, callsign, status: 'assigned', assigned_at: now, on_scene_at: null, cleared_at: null });
@@ -918,7 +1033,7 @@ function mapIncident(row: IncidentRow): IncidentRow {
     return {
         ...row,
         assigned: normalizeUnits(row.assigned),
-        notes: asArray(row.notes),
+        notes: readableNotes(asArray(row.notes)),
         callers,
         caller_name: primary?.name ?? null,
         caller_phone: primary?.phone ?? null,
@@ -1309,7 +1424,6 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
-            await Auth.is_auth(config, req);
             const rows = await query<{ key: string; value: unknown }>(config, sql`
                 SELECT key, value FROM dispatcher_settings
             `);
@@ -1343,7 +1457,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 else if (INCIDENT_TYPE_KEYS.has(req.params.key)) value = normIncidentTypeSetting(req.params.key, value);
                 else value = normCjisSetting(req.params.key, value);
             } else {
-                await Auth.is_auth(config, req);
+                // Not admin-only: only the keys a dispatcher may write, each checked (see <settings-pure>).
+                value = normOpenSetting(req.params.key, value);
             }
             const encoded = JSON.stringify(value ?? null);
             // Settings carry small blobs (agency logo as a downscaled data URI) — cap the
@@ -1405,13 +1520,13 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         group: 'Dispatcher',
         description: 'Create a dispatcher event tied to a DataSync feed, or broadcast to a channel',
         body: Type.Object({
-            name: Type.String(),
-            prefix: Type.String(),
+            name: Type.String({ maxLength: EVENT_NAME_MAX }),
+            prefix: Type.String({ maxLength: 40 }),
             // 'datasync' (default) needs feed_guid + feed_name; 'broadcast' needs channel.
             delivery: Type.Optional(Type.Union([Type.Literal('datasync'), Type.Literal('broadcast')])),
-            feed_guid: Type.Optional(Type.String()),
-            feed_name: Type.Optional(Type.String()),
-            channel: Type.Optional(Type.String()),
+            feed_guid: Type.Optional(Type.String({ maxLength: FEED_GUID_MAX })),
+            feed_name: Type.Optional(Type.String({ maxLength: FEED_NAME_MAX })),
+            channel: Type.Optional(Type.String({ maxLength: 200 })),
         }),
         res: Type.Any(),
     }, async (req, res) => {
@@ -1430,6 +1545,13 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             }
             if (delivery === 'datasync' && (!feedGuid || !feedName)) {
                 throw new Err(400, null, 'A DataSync event needs a feed');
+            }
+            // Only a feed the caller can see: an event on any other feed would show up on the board
+            // of whoever does have that feed, with a name the caller chose.
+            // The list is cached for a minute, so a feed made a moment ago is looked up again once.
+            if (delivery === 'datasync' && !(await userFeeds(config, user.email)).has(feedGuid)) {
+                feedCache.delete(user.email);
+                if (!(await userFeeds(config, user.email)).has(feedGuid)) throw new Err(403, null, 'No access to that DataSync feed');
             }
             const id = randomUUID();
             const prefix = (req.body.prefix || 'INC').replace(/[^A-Z0-9-]/gi, '').toUpperCase().slice(0, 12) || 'INC';
@@ -1532,15 +1654,15 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         description: 'Create an incident in an event (number assigned server-side)',
         params: Type.Object({ eventid: Type.String() }),
         body: Type.Object({
-            type: Type.Optional(Type.String()),
-            address: Type.Optional(Type.String()),
+            type: Type.Optional(Type.String({ maxLength: INCIDENT_TYPE_FIELD_MAX })),
+            address: Type.Optional(Type.String({ maxLength: ADDRESS_FIELD_MAX })),
             lat: Type.Number(),
             lon: Type.Number(),
-            dispatcher: Type.Optional(Type.String()),
+            dispatcher: Type.Optional(Type.String({ maxLength: DISPATCHER_FIELD_MAX })),
             // Employee number of the person creating it (digits); stored as `created_by_no` while the
             // employee numbers switch is on, ignored while it is off.
             operator: Type.Optional(Type.String()),
-            details: Type.Optional(Type.String()),
+            details: Type.Optional(Type.String({ maxLength: DETAILS_FIELD_MAX })),
             report_number: Type.Optional(Type.String()),
             caller_name: Type.Optional(Type.String()),
             caller_phone: Type.Optional(Type.String()),
@@ -1595,16 +1717,17 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         description: 'Update an incident (assign / note / close / reopen)',
         params: Type.Object({ incidentid: Type.String() }),
         body: Type.Object({
-            type: Type.Optional(Type.String()),
-            address: Type.Optional(Type.String()),
+            type: Type.Optional(Type.String({ maxLength: INCIDENT_TYPE_FIELD_MAX })),
+            address: Type.Optional(Type.String({ maxLength: ADDRESS_FIELD_MAX })),
             lat: Type.Optional(Type.Number()),
             lon: Type.Optional(Type.Number()),
-            dispatcher: Type.Optional(Type.String()),
+            dispatcher: Type.Optional(Type.String({ maxLength: DISPATCHER_FIELD_MAX })),
             // Employee number of the person making this change (switch on only); stamps every note it adds.
             operator: Type.Optional(Type.String()),
+            // Not capped by the schema: the saved text is accepted as it is, a new text is checked by nextDetails.
             details: Type.Optional(Type.String()),
             report_number: Type.Optional(Type.String()),
-            core_event_id: Type.Optional(Type.String()),
+            core_event_id: Type.Optional(Type.String({ maxLength: 200 })),
             status: Type.Optional(Type.Union([Type.Literal('active'), Type.Literal('closed')])),
             // Read only when status goes active → closed (required then); see <disposition-pure>.
             disposition: Type.Optional(Type.String()),
@@ -1649,12 +1772,13 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                     lat: b.lat ?? cur.lat,
                     lon: b.lon ?? cur.lon,
                     dispatcher: b.dispatcher ?? cur.dispatcher,
-                    details: b.details ?? cur.details,
+                    details: nextDetails(cur.details, b.details),
                     status: b.status ?? cur.status,
                     assigned: b.assigned !== undefined
                         ? mergeAssignedFrom(normalizeUnits(cur.assigned), b.assigned, now)
                         : normalizeUnits(cur.assigned),
-                    notes: withAddedNote(b.notes ?? asArray(cur.notes), b.note_add, now),
+                    // `notes` (an older plugin build) can only add to the stored notes, never replace them.
+                    notes: withAddedNote(withLegacyNotes(asArray(cur.notes), b.notes ?? [], now), b.note_add, now),
                 };
                 // Report number: undefined = leave as is; '' = clear. A change is logged as a
                 // timestamped note here on the server, so the history survives even though the
@@ -1675,10 +1799,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 const moved = locationNote(cur, next);
                 if (moved) next.notes = [...next.notes, { text: moved, time: now }];
 
-                // Core Event link: undefined = leave as is; '' = clear.
-                const coreEventId = b.core_event_id !== undefined
-                    ? ((b.core_event_id || '').trim() || null)
-                    : cur.core_event_id;
+                // Core Event link: set once, see <fields-pure>.
+                const coreEventId = nextCoreEventId(cur.core_event_id, b.core_event_id);
 
                 // Closing stamps closed_at and clears every unit still on the incident with that
                 // same time; reopening clears closed_at (cleared units stay cleared).
