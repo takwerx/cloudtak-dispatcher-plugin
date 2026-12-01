@@ -316,7 +316,9 @@ beforeEach(() => {
     }
 })
 
-const queryFor = (_route, extra = {}) => ({ fn: 'getIncidents', uid: 'u-1', ...extra })
+// A function the plugin's own client calls, for each kind of route (the proxy refuses the others).
+const FN_FOR = { GET: 'getIncidentMetadata', POST: 'updateIncident', PUT: 'insertIncident', DELETE: 'deleteIncident' }
+const queryFor = (route, extra = {}) => ({ fn: FN_FOR[String(route).split(' ')[0]] ?? 'getIncidentMetadata', uid: 'u-1', ...extra })
 
 test('TAK-CAD: all four proxy routes are registered', async () => {
     const routes = await loadRoutes()
@@ -369,6 +371,20 @@ test('TAK-CAD: with no connection given, every route still uses the caller\'s ow
             const out = await callRoute(routes[r], queryFor(r))
             assert.equal(out.status, 200, `${who} on ${r}`)
             assert.deepEqual(globalThis.__tak.requests.map(q => q.cert), [globalThis.__profiles[who].auth.cert], `${who} on ${r} uses their own certificate`)
+        }
+    }
+})
+
+test('TAK-CAD: a function the plugin does not use is refused on every route, and nothing reaches TAK Server', async () => {
+    const routes = await loadRoutes()
+    signIn('plain@x')
+    for (const r of ROUTES) {
+        for (const fn of ['insertNote', 'deleteNote', 'setVehicleCallsign', 'getVehicleByCallsign', 'insertRole', 'nothing', '']) {
+            globalThis.__tak = { clients: [], requests: [] }
+            const out = await callRoute(routes[r], queryFor(r, { fn }))
+            assert.equal(out.status, 400, `${r} fn=${fn || '(empty)'}: refused`)
+            assert.deepEqual(globalThis.__tak.requests, [], `${r} fn=${fn}: no request sent to TAK Server`)
+            assert.deepEqual(globalThis.__tak.clients, [], `${r} fn=${fn}: no certificate used`)
         }
     }
 })

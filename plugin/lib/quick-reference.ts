@@ -72,7 +72,9 @@ function commandText(verb: string, args: string): string {
 // dispositions when they fit, or on the back when the list is long.
 export function buildQuickReferenceHtml(input: QuickReferenceInput): string {
     const agency = input.agency;
-    const logo = agency?.logo && agency.logo.startsWith('data:image/') ? agency.logo : '';
+    // Only our own PNG (see AGENCY_LOGO in plugin/lib/report.ts); the name must be text.
+    const logo = typeof agency?.logo === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(agency.logo) ? agency.logo : '';
+    const agencyName = typeof agency?.name === 'string' ? agency.name : '';
     // The commands in two tables side by side, so they take half the height.
     const list = COMMANDS.filter(c => c.verb !== '?');
     const half = Math.ceil(list.length / 2);
@@ -143,7 +145,7 @@ export function buildQuickReferenceHtml(input: QuickReferenceInput): string {
 <div class='head'>
 ${logo ? `<img class='logo' src='${esc(logo)}' alt=''>` : ''}
 <div>
-${agency?.name ? `<div class='agency'>${esc(agency.name)}</div>` : ''}
+${agencyName ? `<div class='agency'>${esc(agencyName)}</div>` : ''}
 <h1>Dispatcher Quick Reference</h1>
 <div class='sub'>Press <b>F2</b> or <b>Commands</b> to open the command line. Type a line, read the line under the box, then press <b>Enter</b>.</div>
 </div>
