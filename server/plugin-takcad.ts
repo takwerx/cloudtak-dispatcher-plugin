@@ -208,6 +208,15 @@ const TAKCAD_FUNCTIONS: Record<'GET' | 'PUT' | 'POST' | 'DELETE', string[]> = {
 function checkTakcadFunction(method: 'GET' | 'PUT' | 'POST' | 'DELETE', fn: string): void {
     if (!TAKCAD_FUNCTIONS[method].includes(fn)) throw new Err(400, null, 'That TAK-CAD function is not available here');
 }
+
+// The request the DELETE route sends to TAK Server. TAK Server 5.8's DELETE handler for plugin data
+// (PluginDataApi.deleteFromPlugin) throws when the request has no Content-Type header and answers
+// 400 "error accesing PluginManager process - is it running?", which hides the real cause. Without the
+// header every deleteIncident, deleteVehicle and deletePerson failed (ops #1605). With it the call reaches the
+// TAK-CAD plugin (onDeleteData) and the object is deleted. DELETE has no body, so the header is sent on its own.
+function takcadDeleteInit(): { method: 'DELETE'; headers: Record<string, string> } {
+    return { method: 'DELETE', headers: { Accept: 'application/json', 'Content-Type': 'application/json' } };
+}
 // </takcad-allow-pure>
 
 // Nominatim (OpenStreetMap) geocoding — no API key required, better US address coverage.
@@ -444,7 +453,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             params.set('fn', String(req.query.fn));
             params.set('uid', String(req.query.uid));
 
-            const data = await api.fetch(new URL(`${TAKCAD_BASE}?${params.toString()}`, String(config.server.api)), { method: 'DELETE', headers: { Accept: 'application/json' } });
+            const data = await api.fetch(new URL(`${TAKCAD_BASE}?${params.toString()}`, String(config.server.api)), takcadDeleteInit());
             res.json(data ?? { status: 200, message: 'deleted' });
         } catch (err) {
             Err.respond(err, res);
