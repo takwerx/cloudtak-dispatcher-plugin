@@ -91,9 +91,14 @@ async function dispatcherUserGroups(config: ConfigStateless, email: string): Pro
     }
 }
 
+// Who made each request, kept for the rest of that request (the public geocoder allowance counts per person,
+// and a route must not check the token a second time to learn who that is).
+const accessCaller = new WeakMap<object, any>();
+
 // What the caller may do: `limited` says whether the admin's list is on; `allowed` whether this caller gets in.
 async function dispatcherAccess(config: ConfigStateless, req: any): Promise<{ allowed: boolean; limited: boolean; admin: boolean }> {
     const auth = await Auth.is_auth(config, req) as any;
+    if (req && typeof req === 'object') accessCaller.set(req, auth);
     const limit = await readDispatcherLimit(config);
     const isUser = !!auth && typeof auth.is_admin === 'function' && typeof auth.email === 'string' && auth.email.length > 0;
     const admin = isUser && auth.is_admin() === true;
