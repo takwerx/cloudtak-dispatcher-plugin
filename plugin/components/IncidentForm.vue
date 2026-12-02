@@ -141,8 +141,9 @@
                 </button>
             </div>
             <!-- What the map click or chosen suggestion matched: source, distance, alternates, units -->
+            <!-- Not while the busy line is showing: nothing was looked up, so "no address found" would be wrong (ops #1682) -->
             <div
-                v-if='match'
+                v-if='match && !clickBusy'
                 class='border rounded px-2 py-1 mb-1 small d-flex flex-column gap-1'
                 data-test='geo-match'
             >

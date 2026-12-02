@@ -118,6 +118,11 @@ test('a map click asks again on every lookup route and shows one line when nothi
     assert.match(form.slice(form.indexOf('function applySuggestion'), form.indexOf('async function fillFromPublic')), /clickBusy\.value = false;/);
 });
 
+test('a limited map click does not also say "No address found near that point" (nothing was looked up)', () => {
+    const form = read('../components/IncidentForm.vue');
+    assert.match(form, /v-if='match && !clickBusy'\s+class='border rounded px-2 py-1 mb-1 small d-flex flex-column gap-1'\s+data-test='geo-match'/);
+});
+
 test('the map-click line says what to do: there is no Search to press after a click', () => {
     assert.equal(BUSY_CLICK_LINE, 'Address search is busy. Click the map again in a moment.');
 });
