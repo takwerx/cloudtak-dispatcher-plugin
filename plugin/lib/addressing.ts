@@ -80,6 +80,8 @@ export interface UrlProbe {
 export interface SuggestResult {
     suggestions: AddressSuggestion[];
     settings: { enabled: boolean; min_chars: number };
+    // The public address service was over its allowance, so this answer has no public matches (ops #1682).
+    limited?: boolean;
 }
 
 export interface ReverseResult {
@@ -98,6 +100,7 @@ export async function suggestAddress(q: string, opts: { limit?: number; localOnl
     return {
         suggestions: r.suggestions ?? [],
         settings: r.settings ?? { enabled: false, min_chars: 4 },
+        limited: r.limited === true,
     };
 }
 

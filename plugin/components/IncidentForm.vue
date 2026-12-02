@@ -96,6 +96,13 @@
                 Address search isn't available. Drop a pin and type the address.
             </div>
             <div
+                v-if='geoBusy'
+                class='small text-warning mb-1'
+                data-test='search-busy'
+            >
+                {{ BUSY_LINE }}
+            </div>
+            <div
                 v-if='picking'
                 class='small text-warning mb-1'
             >
@@ -416,12 +423,13 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useMapStore } from '../../../src/stores/map.ts';
 import {
     getIncident, insertIncident, updateIncident,
-    geocodeAddress, reverseGeocode,
+    geocodeSearch, reverseGeocode,
     getNextIncidentNumber,
 } from '../lib/takcad-client.ts';
 import type { GeocodeSuggestion, MissionRef } from '../lib/takcad-client.ts';
 import { suggestAddress, reverseAddress, getAddressSettings, badgeFor, distanceText } from '../lib/addressing.ts';
 import type { AddressSuggestion } from '../lib/addressing.ts';
+import { askAgain, BUSY_LINE } from '../lib/address-busy.ts';
 import { streetWithUnit, detailsWithPlace, unitChoices, unitNamed, sameUnit, joinAddress, splitAddress } from '../lib/address-form.ts';
 import type { IncidentRef, IncidentTypeRef } from '../lib/takcad-types.ts';
 import { STATUS_ACTIVE } from '../lib/takcad-types.ts';
@@ -466,6 +474,7 @@ const picking        = ref(false);
 const geoQuery       = ref('');
 const geoSuggestions = ref<AddressSuggestion[]>([]);
 const geoFailed      = ref(false);
+const geoBusy        = ref(false);
 const incidentNumber = ref('');
 let geoDebounce: ReturnType<typeof setTimeout>;
 const geoBox         = ref<HTMLInputElement | null>(null);
@@ -554,7 +563,7 @@ function toLocalInput(iso: string): string {
 function onGeoInput() {
     clearTimeout(geoDebounce);
     const min = addr.enabled ? addr.minChars : 4;
-    if (geoQuery.value.trim().length < min) { geoSuggestions.value = []; return; }
+    if (geoQuery.value.trim().length < min) { geoSuggestions.value = []; geoBusy.value = false; return; }
     geoDebounce = setTimeout(doGeocode, addr.enabled ? 250 : 500);
 }
 
@@ -570,8 +579,10 @@ function fromLegacy(s: GeocodeSuggestion): AddressSuggestion {
     return { ...s, source: 'osm', kind: 'osm' };
 }
 
-async function legacySuggest(q: string): Promise<AddressSuggestion[]> {
-    return q.length >= 4 ? (await geocodeAddress(q)).map(fromLegacy) : [];
+async function legacySuggest(q: string): Promise<{ suggestions: AddressSuggestion[]; limited: boolean }> {
+    if (q.length < 4) return { suggestions: [], limited: false };
+    const r = await geocodeSearch(q);
+    return { suggestions: r.suggestions.map(fromLegacy), limited: r.limited };
 }
 
 // The server asks the public geocoder, so with no internet the search fails. Say so in one line under
@@ -581,23 +592,29 @@ async function doGeocode() {
     const q = geoQuery.value.trim();
     if (!q) return;
     geocoding.value = true;
+    const current = () => geoQuery.value.trim() === q;
     try {
         if (!localAddressing.value) {
-            geoSuggestions.value = await legacySuggest(q);
+            const r = await askAgain(() => legacySuggest(q), current);
+            if (current()) { geoSuggestions.value = r.suggestions; geoBusy.value = r.limited; }
         } else {
             try {
-                const r = await suggestAddress(q);
+                // Over the public service's allowance the server answers `limited` with only the local matches:
+                // ask once more after a moment, and if it is still limited say so under the box (ops #1682).
+                const r = await askAgain(() => suggestAddress(q), current);
                 addr.enabled = r.settings.enabled;
                 addr.minChars = r.settings.min_chars;
                 // Answers can arrive out of order while typing: keep only the one for the current text.
-                if (geoQuery.value.trim() === q) geoSuggestions.value = r.suggestions;
+                if (current()) { geoSuggestions.value = r.suggestions; geoBusy.value = r.limited === true; }
             } catch {
-                geoSuggestions.value = await legacySuggest(q);
+                const r = await askAgain(() => legacySuggest(q), current);
+                if (current()) { geoSuggestions.value = r.suggestions; geoBusy.value = r.limited; }
             }
         }
         geoFailed.value = false;
     } catch (e) {
         geoSuggestions.value = [];
+        geoBusy.value = false;
         geoFailed.value = true;
         console.warn('[dispatcher] address search failed', e);
     } finally {
@@ -638,6 +655,7 @@ function fillFrom(s: AddressSuggestion, withCoords: boolean, keepStreet = false)
 function applySuggestion(s: AddressSuggestion) {
     fillFrom(s, true);
     geoSuggestions.value = [];
+    geoBusy.value = false;
     geoQuery.value = s.placeName ? `${s.placeName} · ${s.streetName}` : s.label;
     // Units to choose from, or nothing more to show for a typed pick.
     match.value = s.units && s.units.length

@@ -207,10 +207,15 @@ export interface GeocodeSuggestion {
     country:    string;
 }
 
-export async function geocodeAddress(query: string): Promise<GeocodeSuggestion[]> {
+// `limited` is true when the server was over its public-service allowance and sent no public matches (ops #1682).
+export async function geocodeSearch(query: string): Promise<{ suggestions: GeocodeSuggestion[]; limited: boolean }> {
     const qs = new URLSearchParams({ q: query });
-    const resp = await std(`/api/takcad/geocode?${qs.toString()}`, { method: 'GET' }) as { suggestions?: GeocodeSuggestion[] };
-    return resp.suggestions ?? [];
+    const resp = await std(`/api/takcad/geocode?${qs.toString()}`, { method: 'GET' }) as { suggestions?: GeocodeSuggestion[]; limited?: boolean };
+    return { suggestions: resp.suggestions ?? [], limited: resp.limited === true };
+}
+
+export async function geocodeAddress(query: string): Promise<GeocodeSuggestion[]> {
+    return (await geocodeSearch(query)).suggestions;
 }
 
 // Reverse geocode a map-clicked point into an address (for "pick on map").
