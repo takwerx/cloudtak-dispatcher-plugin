@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.8.4
+
+Two TAK-CAD fixes, steadier address lookups, and tool updates behind the scenes.
+Update to this version when you can. Nothing changes in how you use Dispatcher.
+
+- **TAK-CAD: remove a vehicle from an incident** now works. Before, **Save Assignments** looked as if it
+  worked, but the vehicle stayed on the incident and the Responding Vehicles list showed a blank name. Now the
+  name shows, an assigned vehicle is ticked in **Assign Responders**, and unticking it and saving removes it.
+  Reload the page after the update: a page opened before the update still uses the old way, and shows an
+  error until it is reloaded.
+- **TAK-CAD: delete an incident, a vehicle or a person** now works on TAK Server 5.8. Before, each delete
+  showed an error and nothing was deleted.
+- **Address search** asks the public map service at a steady pace, so a busy day does not get your server
+  turned away by it. Matches from your own **Local Address Data** always show.
+- **Local Address Data** pages have size limits (rows in one load, text length, sources, column mappings),
+  far above real address files. Anything already saved still opens and is searched as it is.
+- **Installing with `install.sh`** no longer copies the test files into CloudTAK, so the install builds on
+  CloudTAK 14.5 and 14.6. Installs through the TAK Portal Marketplace were not affected.
+- Build tools were updated. Nothing changes in how Dispatcher works.
+
 ## 1.8.3
 
 Security update for Dispatcher, seven fixes for things that went wrong in some cases, and a cleanup.
