@@ -42,7 +42,7 @@ const w = m.world;
 
 // A clean slate with the clock at t = 0: both buckets full.
 const reset = () => {
-    (globalThis as any)[m.OSM_STATE_KEY] = undefined;
+    (globalThis as unknown as Record<string, unknown>)[m.OSM_STATE_KEY] = undefined;
     m.osmState().all.at = 0;
     w.auth = null;
 };

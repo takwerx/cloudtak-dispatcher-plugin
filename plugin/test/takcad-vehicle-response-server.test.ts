@@ -26,10 +26,12 @@ ${block}
 export { TAKCAD_FUNCTIONS, checkTakcadFunction, takcadDeleteParams };
 `);
 const m = await import(pathToFileURL(file).href);
+// what the route's refusal looks like to the test (an Error with an HTTP status)
+type Thrown = { status?: number; message?: string };
 
 test('deleteVehicleResponse is a DELETE call, no longer a POST', () => {
     m.checkTakcadFunction('DELETE', 'deleteVehicleResponse');
-    assert.throws(() => m.checkTakcadFunction('POST', 'deleteVehicleResponse'), (e: any) => e.status === 400);
+    assert.throws(() => m.checkTakcadFunction('POST', 'deleteVehicleResponse'), (e: Thrown) => e.status === 400);
 });
 
 test('the query for deleteVehicleResponse names the incident and the vehicle, not a response uid', () => {
@@ -38,14 +40,14 @@ test('the query for deleteVehicleResponse names the incident and the vehicle, no
     assert.equal(p.has('uid'), false);
     // a response uid alone is the call that does nothing on TAK Server: refuse it, do not forward it
     for (const q of [{ fn: 'deleteVehicleResponse', uid: 'RESP-1' }, { fn: 'deleteVehicleResponse', incidentUid: 'INC-1' }, { fn: 'deleteVehicleResponse', vehicleUid: 'VEH-1' }]) {
-        assert.throws(() => m.takcadDeleteParams(q), (e: any) => e.status === 400 && /incidentUid and vehicleUid/.test(e.message), JSON.stringify(q));
+        assert.throws(() => m.takcadDeleteParams(q), (e: Thrown) => e.status === 400 && /incidentUid and vehicleUid/.test(e.message ?? ''), JSON.stringify(q));
     }
 });
 
 test('the other deletes still take one uid, exactly as before', () => {
     for (const fn of ['deleteIncident', 'deleteVehicle', 'deletePerson']) {
         assert.equal(m.takcadDeleteParams({ fn, uid: 'U-1' }).toString(), `fn=${fn}&uid=U-1`);
-        assert.throws(() => m.takcadDeleteParams({ fn }), (e: any) => e.status === 400, fn);
+        assert.throws(() => m.takcadDeleteParams({ fn }), (e: Thrown) => e.status === 400, fn);
     }
 });
 

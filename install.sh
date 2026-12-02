@@ -214,6 +214,10 @@ else
     # Web plugin: replace the dir wholesale so removed files don't linger.
     rm -rf "$WEB_DEST"
     cp -R "$REPO_DIR/plugin" "$WEB_DEST"
+    # The plugin's own unit tests (plugin/test) are for this repo's CI, not for CloudTAK. They sit inside
+    # CloudTAK's app/plugins/, so CloudTAK's image build lints them, and one lint error there stopped the
+    # whole CloudTAK build (ops #1671, Dispatcher 1.8.3 on CloudTAK 14.5.2, 14.6.1 and main).
+    rm -rf "$WEB_DEST/test"
     echo "Installed web plugin: $WEB_REL/plugins/$INSTALL_DIR_NAME"
 
     # An earlier version of this script (or an upgrade across CloudTAK 13.102.0) may have

@@ -117,3 +117,22 @@ test('no file is written when CloudTAK does not leave plugins out', () => {
         assert.ok(!existsSync(override(dir)));
     } finally { cleanup(dir); }
 });
+
+// ops #1671: Dispatcher 1.8.3 copied plugin/test into CloudTAK's app/plugins/tak-dispatcher, CloudTAK's image build
+// lints that folder, and seven `any` in the tests stopped the whole CloudTAK build on 14.5.2, 14.6.1 and main.
+test('install leaves the plugin unit tests (plugin/test) out of CloudTAK, and an update removes an older copy', () => {
+    const dir = cloudtak();
+    try {
+        const dest = join(dir, 'app/plugins/tak-dispatcher');
+        // what a box on 1.8.2 holds: an earlier install that did copy the test folder
+        mkdirSync(join(dest, 'test'), { recursive: true });
+        writeFileSync(join(dest, 'test/old.test.ts'), 'export {}\n');
+        const r = run(dir);
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(existsSync(join(dest, 'index.ts')), 'the plugin itself must be installed');
+        assert.ok(existsSync(join(dest, 'lib')), 'the plugin lib must be installed');
+        assert.ok(!existsSync(join(dest, 'test')), 'plugin/test must not reach CloudTAK app/plugins');
+        // the repo really has tests, so the check above is not empty
+        assert.ok(existsSync(new URL('../../../plugin/test', import.meta.url).pathname), 'the repo has no plugin/test');
+    } finally { cleanup(dir); }
+});
