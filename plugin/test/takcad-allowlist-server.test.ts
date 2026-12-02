@@ -24,6 +24,8 @@ ${block}
 export { TAKCAD_FUNCTIONS, OLDER_READS, checkTakcadFunction };
 `);
 const m = await import(pathToFileURL(file).href);
+// what the route's refusal looks like to the test (an Error with an HTTP status)
+type Thrown = { status?: number; message?: string };
 
 // the kind of call each client helper makes
 const KIND: Record<string, 'GET' | 'PUT' | 'POST' | 'DELETE'> = { cadGet: 'GET', cadPut: 'PUT', cadUpdate: 'POST', cadDelete: 'DELETE' };
@@ -47,7 +49,7 @@ test('every function the client calls is allowed, and nothing else is (but the o
 test('the functions the screen never calls are refused', () => {
     for (const [method, fn] of [['PUT', 'insertNote'], ['POST', 'deleteNote'], ['DELETE', 'deleteNote'], ['POST', 'setVehicleCallsign'],
         ['GET', 'getVehicleByCallsign'], ['PUT', 'insertRole'], ['POST', 'getIncidents'], ['PUT', 'getIncidents'], ['GET', 'doesNotExist'], ['GET', '']] as const) {
-        assert.throws(() => m.checkTakcadFunction(method, fn), (e: any) => e.status === 400 && /not available/.test(e.message), `${method} ${fn}`);
+        assert.throws(() => m.checkTakcadFunction(method, fn), (e: Thrown) => e.status === 400 && /not available/.test(e.message ?? ''), `${method} ${fn}`);
     }
     // a function allowed for one kind of call is not allowed for another
     assert.throws(() => m.checkTakcadFunction('DELETE', 'insertIncident'));

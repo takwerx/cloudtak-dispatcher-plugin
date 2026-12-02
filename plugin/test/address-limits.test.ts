@@ -77,8 +77,8 @@ test('every field a file can be mapped to is kept when a row is read (a new mapp
 });
 
 test('a row that is not an object does not throw', () => {
-    assert.equal(s.toDbRow('points', null as any).row, null);
-    assert.equal(s.toDbRow('places', 'text' as any).row, null);
+    assert.equal(s.toDbRow('points', null as unknown as object).row, null);
+    assert.equal(s.toDbRow('places', 'text' as unknown as object).row, null);
 });
 
 test('rows that were unusable before are still unusable, with the same reasons', () => {

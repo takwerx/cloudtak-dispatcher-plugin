@@ -14,6 +14,7 @@ name: PR checks
 #   node --import ./.github/ci/tests/register.mjs --test .github/ci/tests/dispatcher.test.mjs   (node 24)
 #   node --test --test-concurrency=1 .github/ci/tests/upgrade-db*.test.mjs   (needs an empty Postgres; see the file's header)
 #   node --test .github/ci/tests/install-dockerignore.test.mjs   (install.sh against a throwaway CloudTAK folder)
+#   bash .github/ci/cloudtak_lint.sh <CloudTAK checkout>   (CloudTAK's own lint over plugin/; npm ci in its app/ first)
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -155,6 +156,50 @@ jobs:
           node-version: '24'
       - run: node --test .github/ci/tests/install-dockerignore.test.mjs
 
+  # CloudTAK's own lint over the Dispatcher's web plugin folder (ops #1671). CloudTAK's image build lints everything in
+  # app/plugins/, and the Marketplace and install.sh both put plugin/ there, tests included; 1.8.3 had `any` in
+  # plugin/test and stopped the CloudTAK build. The first leg is CloudTAK as infra-TAK pins it and must pass. The second
+  # is the newest CloudTAK release: it warns first (continue-on-error) because a new CloudTAK can change its lint rules
+  # on a day nothing in this repo changed; the CloudTAK nightly watches that. Update `ref` when infra-TAK moves its pin.
+  # Run locally: npm ci in <CloudTAK>/app, then bash .github/ci/cloudtak_lint.sh <CloudTAK>
+  cloudtak-lint:
+    name: cloudtak-lint (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: ${{ matrix.informative }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'infra-TAK pin', ref: 'v14.5.2', informative: false }
+          - { name: 'latest release', ref: 'latest', informative: true }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: ref
+        env:
+          WANT: ${{ matrix.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$WANT" = latest ]; then
+            WANT="$(gh api repos/dfpc-coe/CloudTAK/releases/latest --jq .tag_name)"
+          fi
+          [[ "$WANT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::odd CloudTAK tag: $WANT"; exit 1; }
+          echo "tag=$WANT" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: dfpc-coe/CloudTAK
+          ref: ${{ steps.ref.outputs.tag }}
+          path: CloudTAK
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix CloudTAK/app --ignore-scripts --no-audit --no-fund
+      - run: bash .github/ci/cloudtak_lint.sh "$GITHUB_WORKSPACE/CloudTAK"
+
   # Workflow files stay safe (ops #1014): every action pinned to a full commit SHA, read-only default token, the
   # security scans (not required yet) keep their shape. Run locally: python3 -I .github/ci/test_workflow_pins.py
   workflow-pins:
@@ -182,7 +227,7 @@ jobs:
   # One stable name to require in branch protection. A failed or cancelled job fails it.
   checks-ok:
     if: always()
-    needs: [static, syntax, unit, tests, upgrade-db, installer, workflow-pins, push-checks]
+    needs: [static, syntax, unit, tests, upgrade-db, installer, cloudtak-lint, workflow-pins, push-checks]
     runs-on: ubuntu-24.04
     steps:
       - env:
