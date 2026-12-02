@@ -9,6 +9,8 @@
 export const BUSY_RETRY_MS = 1200;
 
 export const BUSY_LINE = 'Address search is busy. Press Search in a moment.';
+// After a map click there is no Search to press: the line asks the dispatcher to click again.
+export const BUSY_CLICK_LINE = 'Address search is busy. Click the map again in a moment.';
 
 export interface Lookup { limited?: boolean }
 

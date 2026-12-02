@@ -103,6 +103,13 @@
                 {{ BUSY_LINE }}
             </div>
             <div
+                v-if='clickBusy'
+                class='small text-warning mb-1'
+                data-test='click-busy'
+            >
+                {{ BUSY_CLICK_LINE }}
+            </div>
+            <div
                 v-if='picking'
                 class='small text-warning mb-1'
             >
@@ -423,13 +430,13 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useMapStore } from '../../../src/stores/map.ts';
 import {
     getIncident, insertIncident, updateIncident,
-    geocodeSearch, reverseGeocode,
+    geocodeSearch, reverseGeocode, reverseSearch,
     getNextIncidentNumber,
 } from '../lib/takcad-client.ts';
 import type { GeocodeSuggestion, MissionRef } from '../lib/takcad-client.ts';
 import { suggestAddress, reverseAddress, getAddressSettings, badgeFor, distanceText } from '../lib/addressing.ts';
 import type { AddressSuggestion } from '../lib/addressing.ts';
-import { askAgain, BUSY_LINE } from '../lib/address-busy.ts';
+import { askAgain, BUSY_LINE, BUSY_CLICK_LINE } from '../lib/address-busy.ts';
 import { streetWithUnit, detailsWithPlace, unitChoices, unitNamed, sameUnit, joinAddress, splitAddress } from '../lib/address-form.ts';
 import type { IncidentRef, IncidentTypeRef } from '../lib/takcad-types.ts';
 import { STATUS_ACTIVE } from '../lib/takcad-types.ts';
@@ -475,6 +482,7 @@ const geoQuery       = ref('');
 const geoSuggestions = ref<AddressSuggestion[]>([]);
 const geoFailed      = ref(false);
 const geoBusy        = ref(false);
+const clickBusy      = ref(false);
 const incidentNumber = ref('');
 let geoDebounce: ReturnType<typeof setTimeout>;
 const geoBox         = ref<HTMLInputElement | null>(null);
@@ -562,6 +570,7 @@ function toLocalInput(iso: string): string {
 // alone needs a few characters to be worth asking.
 function onGeoInput() {
     clearTimeout(geoDebounce);
+    clickBusy.value = false;
     const min = addr.enabled ? addr.minChars : 4;
     if (geoQuery.value.trim().length < min) { geoSuggestions.value = []; geoBusy.value = false; return; }
     geoDebounce = setTimeout(doGeocode, addr.enabled ? 250 : 500);
@@ -656,6 +665,7 @@ function applySuggestion(s: AddressSuggestion) {
     fillFrom(s, true);
     geoSuggestions.value = [];
     geoBusy.value = false;
+    clickBusy.value = false;
     geoQuery.value = s.placeName ? `${s.placeName} · ${s.streetName}` : s.label;
     // Units to choose from, or nothing more to show for a typed pick.
     match.value = s.units && s.units.length
@@ -716,27 +726,36 @@ function pickOnMap() {
         const clickLat = form.lat, clickLon = form.lon;
         match.value = null;
         geoSuggestions.value = [];
+        clickBusy.value = false;
+        const current = () => form.lat === clickLat && form.lon === clickLon;
         try {
-            let best: AddressSuggestion | null = null;
-            let alternates: AddressSuggestion[] = [];
-            const legacy = async () => {
-                const s = await reverseGeocode(clickLat, clickLon);
-                return s ? fromLegacy(s) : null;
+            // Over the public service's allowance the server answers `limited` with nothing found: ask once more
+            // after a moment, and if it is still limited say so under the box instead of leaving it blank (ops #1682).
+            type Found = { best: AddressSuggestion | null; alternates: AddressSuggestion[]; limited: boolean };
+            const legacy = async (): Promise<Found> => {
+                const r = await reverseSearch(clickLat, clickLon);
+                return { best: r.suggestion ? fromLegacy(r.suggestion) : null, alternates: [], limited: r.limited };
             };
+            const local = async (): Promise<Found> => {
+                const r = await reverseAddress(clickLat, clickLon);
+                addr.enabled = r.settings.enabled;
+                return { best: r.suggestion, alternates: r.alternates, limited: r.limited === true };
+            };
+            let found: Found;
             if (!localAddressing.value) {
-                best = await legacy();
+                found = await askAgain(legacy, current);
             } else {
                 try {
-                    const r = await reverseAddress(clickLat, clickLon);
-                    best = r.suggestion; alternates = r.alternates;
-                    addr.enabled = r.settings.enabled;
+                    found = await askAgain(local, current);
                 } catch {
-                    best = await legacy();
+                    found = await askAgain(legacy, current);
                 }
             }
             // A later click replaces this one: only report the match for the current point.
-            if (form.lat !== clickLat || form.lon !== clickLon) return;
+            if (!current()) return;
+            const { best, alternates } = found;
             match.value = { best, alternates, clicked: true };
+            clickBusy.value = !best && found.limited;
             if (best) fillFrom(best, false);
             if (best) geoQuery.value = best.placeName ? `${best.placeName} · ${best.streetName}` : best.label;
         } catch { /* coords set regardless */ }

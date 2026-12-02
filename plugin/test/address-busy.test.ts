@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { askAgain, BUSY_RETRY_MS, BUSY_LINE } from '../lib/address-busy.ts';
+import { askAgain, BUSY_RETRY_MS, BUSY_LINE, BUSY_CLICK_LINE } from '../lib/address-busy.ts';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -89,4 +89,35 @@ test('the New Incident form asks again on every lookup route and shows one line 
 
 test('the line says what to do, in plain words', () => {
     assert.equal(BUSY_LINE, 'Address search is busy. Press Search in a moment.');
+});
+
+// The map-click lookup (reverse) is the same defect: the 1.8.4 limit answered `limited` and the form showed a blank address.
+test('both reverse lookups pass the server\'s limited flag to the form (red on 1.8.4: both dropped it)', () => {
+    const addressing = read('../lib/addressing.ts');
+    assert.match(addressing.slice(addressing.indexOf('export interface ReverseResult'), addressing.indexOf('// ── Lookups')), /limited\?: boolean;/);
+    assert.match(addressing, /settings: r\.settings \?\? \{ enabled: false \},\s+limited: r\.limited === true,/, 'the local address route answer');
+    const client = read('../lib/takcad-client.ts');
+    assert.match(client, /export async function reverseSearch\(lat: number, lon: number\): Promise<\{ suggestion: GeocodeSuggestion \| null; limited: boolean \}>/);
+    assert.match(client, /limited: resp\.limited === true \};\s+\}\s+export async function reverseGeocode/, 'the TAK-CAD proxy answer');
+    assert.match(client, /export async function reverseGeocode\(lat: number, lon: number\): Promise<GeocodeSuggestion \| null> \{\s+return \(await reverseSearch\(lat, lon\)\)\.suggestion;/);
+});
+
+test('a map click asks again on every lookup route and shows one line when nothing was found because of the limit', () => {
+    const form = read('../components/IncidentForm.vue');
+    assert.ok(form.includes(`data-test='click-busy'`));
+    assert.ok(form.includes('{{ BUSY_CLICK_LINE }}'));
+    const click = form.slice(form.indexOf('function pickOnMap'), form.indexOf('onMounted(async'));
+    assert.match(click, /askAgain\(local, current\)/, 'local address route');
+    assert.equal(click.split('askAgain(legacy, current)').length - 1, 2, 'TAK-CAD mode and the fallback for an older server');
+    assert.match(click, /clickBusy\.value = !best && found\.limited;/, 'only when nothing was found: a local match still shows');
+    // A newer click replaces the line, and the retry must be for the point still on the map.
+    assert.match(click, /const current = \(\) => form\.lat === clickLat && form\.lon === clickLon;/);
+    assert.match(click, /clickBusy\.value = false;\s+const current/);
+    // The line also goes away when the dispatcher types or picks an address instead.
+    assert.match(form.slice(form.indexOf('function onGeoInput')), /^function onGeoInput\(\) \{\s+clearTimeout\(geoDebounce\);\s+clickBusy\.value = false;/);
+    assert.match(form.slice(form.indexOf('function applySuggestion'), form.indexOf('async function fillFromPublic')), /clickBusy\.value = false;/);
+});
+
+test('the map-click line says what to do: there is no Search to press after a click', () => {
+    assert.equal(BUSY_CLICK_LINE, 'Address search is busy. Click the map again in a moment.');
 });

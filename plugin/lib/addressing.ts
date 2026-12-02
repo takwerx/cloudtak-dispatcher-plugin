@@ -88,6 +88,8 @@ export interface ReverseResult {
     suggestion: AddressSuggestion | null;
     alternates: AddressSuggestion[];
     settings: { enabled: boolean };
+    // The public address service was over its allowance and nothing local matched, so nothing was looked up (ops #1682).
+    limited?: boolean;
 }
 
 // ── Lookups ─────────────────────────────────────────────────────────────────────────────────
@@ -112,6 +114,7 @@ export async function reverseAddress(lat: number, lon: number, opts: { localOnly
         suggestion: r.suggestion ?? null,
         alternates: r.alternates ?? [],
         settings: r.settings ?? { enabled: false },
+        limited: r.limited === true,
     };
 }
 
