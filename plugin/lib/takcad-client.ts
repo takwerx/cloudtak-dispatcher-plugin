@@ -207,15 +207,25 @@ export interface GeocodeSuggestion {
     country:    string;
 }
 
-export async function geocodeAddress(query: string): Promise<GeocodeSuggestion[]> {
+// `limited` is true when the server was over its public-service allowance and sent no public matches (ops #1682).
+export async function geocodeSearch(query: string): Promise<{ suggestions: GeocodeSuggestion[]; limited: boolean }> {
     const qs = new URLSearchParams({ q: query });
-    const resp = await std(`/api/takcad/geocode?${qs.toString()}`, { method: 'GET' }) as { suggestions?: GeocodeSuggestion[] };
-    return resp.suggestions ?? [];
+    const resp = await std(`/api/takcad/geocode?${qs.toString()}`, { method: 'GET' }) as { suggestions?: GeocodeSuggestion[]; limited?: boolean };
+    return { suggestions: resp.suggestions ?? [], limited: resp.limited === true };
+}
+
+export async function geocodeAddress(query: string): Promise<GeocodeSuggestion[]> {
+    return (await geocodeSearch(query)).suggestions;
 }
 
 // Reverse geocode a map-clicked point into an address (for "pick on map").
-export async function reverseGeocode(lat: number, lon: number): Promise<GeocodeSuggestion | null> {
+// `limited` is true when the server was over its public-service allowance and looked nothing up (ops #1682).
+export async function reverseSearch(lat: number, lon: number): Promise<{ suggestion: GeocodeSuggestion | null; limited: boolean }> {
     const qs = new URLSearchParams({ lat: String(lat), lon: String(lon) });
-    const resp = await std(`/api/takcad/geocode/reverse?${qs.toString()}`, { method: 'GET' }) as { suggestion?: GeocodeSuggestion | null };
-    return resp.suggestion ?? null;
+    const resp = await std(`/api/takcad/geocode/reverse?${qs.toString()}`, { method: 'GET' }) as { suggestion?: GeocodeSuggestion | null; limited?: boolean };
+    return { suggestion: resp.suggestion ?? null, limited: resp.limited === true };
+}
+
+export async function reverseGeocode(lat: number, lon: number): Promise<GeocodeSuggestion | null> {
+    return (await reverseSearch(lat, lon)).suggestion;
 }
