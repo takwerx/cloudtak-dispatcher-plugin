@@ -14,6 +14,10 @@ Update to this version when you can. Nothing changes in how you use Dispatcher.
   showed an error and nothing was deleted.
 - **Address search** asks the public map service at a steady pace, so a busy day does not get your server
   turned away by it. Matches from your own **Local Address Data** always show.
+- **When the public address service is busy**, the **New Incident** form now says so. It tries once more by
+  itself. If the service is still busy, the line under the address box says "Address search is busy. Press
+  Search in a moment." After a click on the map, it says "Address search is busy. Click the map again in a
+  moment." Before, the list was just empty.
 - **Local Address Data** pages have size limits (rows in one load, text length, sources, column mappings),
   far above real address files. Anything already saved still opens and is searched as it is.
 - **Installing with `install.sh`** no longer copies the test files into CloudTAK, so the install builds on
