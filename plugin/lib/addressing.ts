@@ -80,12 +80,16 @@ export interface UrlProbe {
 export interface SuggestResult {
     suggestions: AddressSuggestion[];
     settings: { enabled: boolean; min_chars: number };
+    // The public address service was over its allowance, so this answer has no public matches (ops #1682).
+    limited?: boolean;
 }
 
 export interface ReverseResult {
     suggestion: AddressSuggestion | null;
     alternates: AddressSuggestion[];
     settings: { enabled: boolean };
+    // The public address service was over its allowance and nothing local matched, so nothing was looked up (ops #1682).
+    limited?: boolean;
 }
 
 // ── Lookups ─────────────────────────────────────────────────────────────────────────────────
@@ -98,6 +102,7 @@ export async function suggestAddress(q: string, opts: { limit?: number; localOnl
     return {
         suggestions: r.suggestions ?? [],
         settings: r.settings ?? { enabled: false, min_chars: 4 },
+        limited: r.limited === true,
     };
 }
 
@@ -109,6 +114,7 @@ export async function reverseAddress(lat: number, lon: number, opts: { localOnly
         suggestion: r.suggestion ?? null,
         alternates: r.alternates ?? [],
         settings: r.settings ?? { enabled: false },
+        limited: r.limited === true,
     };
 }
 

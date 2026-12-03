@@ -87,9 +87,14 @@ async function dispatcherUserGroups(config: ConfigStateless, email: string): Pro
     }
 }
 
+// Who made each request, kept for the rest of that request (the public geocoder allowance counts per person,
+// and a route must not check the token a second time to learn who that is).
+const accessCaller = new WeakMap<object, any>();
+
 // What the caller may do: `limited` says whether the admin's list is on; `allowed` whether this caller gets in.
 async function dispatcherAccess(config: ConfigStateless, req: any): Promise<{ allowed: boolean; limited: boolean; admin: boolean }> {
     const auth = await Auth.is_auth(config, req) as any;
+    if (req && typeof req === 'object') accessCaller.set(req, auth);
     const limit = await readDispatcherLimit(config);
     const isUser = !!auth && typeof auth.is_admin === 'function' && typeof auth.email === 'string' && auth.email.length > 0;
     const admin = isUser && auth.is_admin() === true;
@@ -107,6 +112,68 @@ async function requireDispatcherAccess(config: ConfigStateless, req: any): Promi
     if (!access.allowed) throw new Err(403, null, ACCESS_DENIED);
 }
 // </access-gate>
+
+// ── Public geocoder allowance ───────────────────────────────────────────────────
+// Every lookup that goes to the public geocoder (OpenStreetMap Nominatim) leaves from this server's one
+// address, and its usage policy allows about one request a second from one address. Without a limit, one
+// signed-in user could get the whole server blocked for everybody (seen on a test box: two quick bursts of
+// 20 lookups and OpenStreetMap began answering with a block page, HTTP 629). So the server as a
+// whole stays at the public policy (a burst of 3, then one a second), and each user has a smaller share
+// (a burst of 8, then one more every 4 seconds), so one user cannot use up the allowance of the others.
+// Typing an address takes a handful of lookups. Over the allowance a lookup gets no public results (local results are
+// still returned) and the answer says `limited: true`. Nothing errors, because the form falls back to the
+// TAK-CAD proxy on any error and that would only ask the geocoder again. Both proxies draw on the same
+// allowance: the counters live on globalThis because CloudTAK loads each route file on its own. The same
+// block is in plugin-addressing.ts and plugin-takcad.ts; plugin/test/osm-limit-server.test.ts fails if
+// the two copies differ, and cuts this block out of the real file and runs it.
+// <osm-limit>
+const OSM_USER_BURST = 8;
+const OSM_USER_REFILL_MS = 4000;
+const OSM_ALL_BURST = 3;
+const OSM_ALL_REFILL_MS = 1000;
+const OSM_MAX_USERS = 2000;
+const OSM_IDLE_MS = 10 * 60 * 1000;
+type OsmBucket = { tokens: number; at: number };
+const OSM_STATE_KEY = Symbol.for('dispatcher.osm-allowance');
+function osmState(): { users: Map<string, OsmBucket>; all: OsmBucket } {
+    const g = globalThis as any;
+    if (!g[OSM_STATE_KEY]) g[OSM_STATE_KEY] = { users: new Map<string, OsmBucket>(), all: { tokens: OSM_ALL_BURST, at: Date.now() } };
+    return g[OSM_STATE_KEY];
+}
+function osmRefill(b: OsmBucket, burst: number, refillMs: number, now: number): void {
+    b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) / refillMs);
+    b.at = now;
+}
+// One lookup for this caller: true and it is counted, or false and nothing is counted.
+function osmTake(key: string, now: number = Date.now()): boolean {
+    const st = osmState();
+    osmRefill(st.all, OSM_ALL_BURST, OSM_ALL_REFILL_MS, now);
+    let u = st.users.get(key);
+    if (!u) {
+        if (st.users.size >= OSM_MAX_USERS) {
+            for (const [k, v] of st.users) if (now - v.at > OSM_IDLE_MS) st.users.delete(k);
+            while (st.users.size >= OSM_MAX_USERS) st.users.delete(st.users.keys().next().value as string);
+        }
+        u = { tokens: OSM_USER_BURST, at: now };
+        st.users.set(key, u);
+    } else {
+        osmRefill(u, OSM_USER_BURST, OSM_USER_REFILL_MS, now);
+    }
+    if (u.tokens < 1 || st.all.tokens < 1) return false;
+    u.tokens -= 1;
+    st.all.tokens -= 1;
+    return true;
+}
+// Who is asking: the signed-in person, or the resource token (layer or connection) as one caller. Read from
+// what the access gate saw for this request (no second token check); a request it never saw shares one allowance.
+function osmAllow(_config: ConfigStateless, req: any): boolean {
+    const auth = req && typeof req === 'object' ? accessCaller.get(req) : undefined;
+    let key = 'unknown';
+    if (auth && typeof auth.email === 'string' && auth.email) key = 'u:' + auth.email.toLowerCase();
+    else if (auth) key = 't:' + String(auth.type ?? '') + ':' + String(auth.id ?? '');
+    return osmTake(key);
+}
+// </osm-limit>
 
 // Server-side proxy for the TAK-CAD TAK Server plugin.
 //
@@ -135,11 +202,37 @@ const OLDER_READS = ['getIncidents', 'getPerson', 'getVehicle'];
 const TAKCAD_FUNCTIONS: Record<'GET' | 'PUT' | 'POST' | 'DELETE', string[]> = {
     GET: ['getIncidentMetadata', 'getIncident', 'getIncidentTypes', 'getVehicles', 'getVehicleTypes', 'getPersonnel', 'getRoles', ...OLDER_READS],
     PUT: ['insertIncident', 'insertVehicle', 'insertVehicleResponse', 'insertPerson'],
-    POST: ['updateIncident', 'updateVehicle', 'updatePerson', 'deleteVehicleResponse'],
-    DELETE: ['deleteIncident', 'deleteVehicle', 'deletePerson'],
+    POST: ['updateIncident', 'updateVehicle', 'updatePerson'],
+    DELETE: ['deleteIncident', 'deleteVehicle', 'deletePerson', 'deleteVehicleResponse'],
 };
 function checkTakcadFunction(method: 'GET' | 'PUT' | 'POST' | 'DELETE', fn: string): void {
     if (!TAKCAD_FUNCTIONS[method].includes(fn)) throw new Err(400, null, 'That TAK-CAD function is not available here');
+}
+
+// The request the DELETE route sends to TAK Server. TAK Server 5.8's DELETE handler for plugin data
+// (PluginDataApi.deleteFromPlugin) throws when the request has no Content-Type header and answers
+// 400 "error accesing PluginManager process - is it running?", which hides the real cause. Without the
+// header every deleteIncident, deleteVehicle and deletePerson failed (ops #1605). With it the call reaches the
+// TAK-CAD plugin (onDeleteData) and the object is deleted. DELETE has no body, so the header is sent on its own.
+function takcadDeleteInit(): { method: 'DELETE'; headers: Record<string, string> } {
+    return { method: 'DELETE', headers: { Accept: 'application/json', 'Content-Type': 'application/json' } };
+}
+// The query TAK Server gets for a DELETE. Removing a vehicle from an incident (deleteVehicleResponse) is answered
+// by the TAK-CAD plugin only when the call names the incident and the vehicle. The call the screen used before,
+// a POST with the response uid, was answered 200 and did nothing, and a DELETE with the response uid did nothing
+// either (ops #1624, checked on a real TAK Server 5.8 with the TAK-CAD plugin). The other deletes take one uid.
+function takcadDeleteParams(q: { fn: string; uid?: string; incidentUid?: string; vehicleUid?: string }): URLSearchParams {
+    const params = new URLSearchParams();
+    params.set('fn', q.fn);
+    if (q.fn === 'deleteVehicleResponse') {
+        if (!q.incidentUid || !q.vehicleUid) throw new Err(400, null, 'deleteVehicleResponse needs incidentUid and vehicleUid');
+        params.set('incidentUid', q.incidentUid);
+        params.set('vehicleUid', q.vehicleUid);
+    } else {
+        if (!q.uid) throw new Err(400, null, `${q.fn} needs uid`);
+        params.set('uid', q.uid);
+    }
+    return params;
 }
 // </takcad-allow-pure>
 
@@ -202,8 +295,13 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
+            if (!osmAllow(config, req)) {
+                res.json({ suggestions: [], limited: true });
+                return;
+            }
 
-            const qs = new URLSearchParams({ q: String(req.query.q), format: 'json', addressdetails: '1', limit: '5' });
+            // A typed address is short; a longer text is cut, not refused.
+            const qs = new URLSearchParams({ q: String(req.query.q).slice(0, 200), format: 'json', addressdetails: '1', limit: '5' });
             const r = await fetch(`${NOMINATIM_BASE}/search?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
             if (!r.ok) {
                 res.json({ suggestions: [] });
@@ -229,6 +327,10 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
+            if (!osmAllow(config, req)) {
+                res.json({ suggestion: null, limited: true });
+                return;
+            }
 
             const qs = new URLSearchParams({ lat: String(req.query.lat), lon: String(req.query.lon), format: 'json', addressdetails: '1' });
             const r = await fetch(`${NOMINATIM_BASE}/reverse?${qs.toString()}`, { headers: NOMINATIM_HEADERS });
@@ -353,7 +455,9 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         description: 'Proxy a TAK-CAD delete (fn + uid) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),
-            uid: Type.String(),
+            uid: Type.Optional(Type.String()),
+            incidentUid: Type.Optional(Type.String()),
+            vehicleUid: Type.Optional(Type.String()),
             connection: Type.Optional(Type.Integer()),
         }),
         res: Type.Any(),
@@ -362,13 +466,11 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             await requireDispatcherAccess(config, req);
             checkTakcadFunction('DELETE', String(req.query.fn));
 
+            const params = takcadDeleteParams(req.query);
+
             const api = await takServerApi(config, req);
 
-            const params = new URLSearchParams();
-            params.set('fn', String(req.query.fn));
-            params.set('uid', String(req.query.uid));
-
-            const data = await api.fetch(new URL(`${TAKCAD_BASE}?${params.toString()}`, String(config.server.api)), { method: 'DELETE', headers: { Accept: 'application/json' } });
+            const data = await api.fetch(new URL(`${TAKCAD_BASE}?${params.toString()}`, String(config.server.api)), takcadDeleteInit());
             res.json(data ?? { status: 200, message: 'deleted' });
         } catch (err) {
             Err.respond(err, res);

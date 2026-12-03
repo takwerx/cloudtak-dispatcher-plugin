@@ -263,3 +263,117 @@ test('regression, Replace file still saves a new mapping and filter, and can cle
     assert.equal(w.data_as_of.toISOString(), '2026-01-02T12:00:00.000Z')
     assert.equal((await patch('remap', { url: 'ftp://x' })).status, 400)
 })
+
+// Limits on what an admin can write (ops #1599). The real limits are far above any test, so these tests lower
+// them (ADDR_LIMITS is the one object the server reads) and put them back.
+const withLimits = async (lowered, fn) => {
+    const saved = { ...addressing.ADDR_LIMITS }
+    Object.assign(addressing.ADDR_LIMITS, lowered)
+    try { await fn() } finally { Object.assign(addressing.ADDR_LIMITS, saved) }
+}
+const createSource = (body) => call('POST /dispatcher/address/sources', {}, body)
+const stagedCount = async (load) => (await raw(`SELECT count(*)::int AS n FROM dispatcher_address_rows WHERE load_id = '${load}'`))[0].n
+
+test('row cap: a load that would grow past the cap is refused before anything of that batch is written', async () => {
+    await source('cap1')
+    await withLimits({ loadRows: 10 }, async () => {
+        const load = (await start('cap1')).body.load_id
+        assert.equal((await push('cap1', load, [1, 2, 3, 4, 5, 6].map(n => point(n, 'Cap')))).status, 200)
+        const over = await push('cap1', load, [7, 8, 9, 10, 11].map(n => point(n, 'Cap')))
+        assert.equal(over.status, 413, JSON.stringify(over.body))
+        assert.match(over.body.message, /up to 10 addresses/)
+        assert.equal(await stagedCount(load), 6, 'nothing of the refused batch was written')
+        assert.equal((await push('cap1', load, [7, 8, 9, 10].map(n => point(n, 'Cap')))).status, 200, 'the rest of the room can still be used')
+        assert.equal(await stagedCount(load), 10)
+        assert.equal((await push('cap1', load, [point(11, 'Cap')])).status, 413, 'one more is one too many')
+        // The 10 that fit can still be committed and searched: refusing the rest does not break the load.
+        const c = await commit('cap1', load)
+        assert.equal(c.status, 200, JSON.stringify(c.body))
+        assert.equal((await facts('cap1')).live_rows, 10)
+    })
+})
+
+test('row cap: a half-finished load the server has not seen (a restart, an older version) is counted from the table', async () => {
+    await source('cap2')
+    await raw(`INSERT INTO dispatcher_address_rows (source_id, load_id, active, kind, label, search, street, house_number, lat, lon)
+               SELECT 'cap2', 'halfway', false, 'points', 'n ' || g, 'n ' || g, 'HALF ST', g, 44, -123 FROM generate_series(1, 8) g`)
+    await withLimits({ loadRows: 10 }, async () => {
+        const r = await push('cap2', 'halfway', [1, 2, 3].map(n => point(n, 'More')))
+        assert.equal(r.status, 413, JSON.stringify(r.body))
+        assert.equal(await stagedCount('halfway'), 8)
+        assert.equal((await push('cap2', 'halfway', [1, 2].map(n => point(n, 'More')))).status, 200)
+        assert.equal(await stagedCount('halfway'), 10)
+    })
+})
+
+test('row cap: each load has its own room, and a finished load frees its count', async () => {
+    await source('cap3')
+    await withLimits({ loadRows: 4 }, async () => {
+        const a = await live('cap3', [1, 2, 3, 4].map(n => point(n, 'First')))
+        assert.ok(a)
+        const next = (await start('cap3')).body.load_id
+        assert.equal((await push('cap3', next, [1, 2, 3, 4].map(n => point(n, 'Second')))).status, 200, 'a Replace file can be as big as the first')
+        assert.equal((await commit('cap3', next)).status, 200)
+        assert.equal((await facts('cap3')).live_rows, 4)
+        // An aborted load frees its room too.
+        const gone = (await start('cap3')).body.load_id
+        assert.equal((await push('cap3', gone, [1, 2, 3].map(n => point(n, 'Gone')))).status, 200)
+        await abort('cap3', gone)
+        const again = (await start('cap3')).body.load_id
+        assert.equal((await push('cap3', again, [1, 2, 3, 4].map(n => point(n, 'Again')))).status, 200)
+    })
+})
+
+test('source cap: no new source past the cap, existing sources keep working', async () => {
+    await source('cap4')
+    const have = (await raw('SELECT count(*)::int AS n FROM dispatcher_address_sources'))[0].n
+    await withLimits({ sources: have }, async () => {
+        const r = await createSource({ kind: 'points', name: 'One too many', mode: 'file' })
+        assert.equal(r.status, 400, JSON.stringify(r.body))
+        assert.match(r.body.message, /up to \d+ address sources/)
+        assert.equal((await patch('cap4', { name: 'Still editable' })).status, 200)
+        assert.equal((await live('cap4', [point(1, 'Still')])) !== undefined, true, 'a source over the cap can still load and search')
+    })
+    const ok = await createSource({ kind: 'points', name: 'Room again', mode: 'file' })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+})
+
+test('mapping cap: too many fields or a very long field name is refused on create and on update', async () => {
+    await source('cap5')
+    const many = {}
+    for (let i = 0; i < 101; i++) many[`f${i}`] = 'COL'
+    for (const make of [() => createSource({ kind: 'points', name: 'M', mode: 'file', mapping: many }), () => patch('cap5', { mapping: many })]) {
+        const r = await make()
+        assert.equal(r.status, 400, JSON.stringify(r.body))
+        assert.match(r.body.message, /up to 100 fields/)
+    }
+    assert.equal((await patch('cap5', { mapping: { ['x'.repeat(101)]: 'COL' } })).status, 400)
+    assert.equal((await patch('cap5', { mapping: { house_number: 'NUM', street_name: 'STREET', lat: 'Y', lon: 'X' } })).status, 200, 'a normal mapping saves')
+})
+
+test('text cap: a huge value in an uploaded row is cut to the limit when it is written', async () => {
+    await source('cap6')
+    const load = (await start('cap6')).body.load_id
+    const r = await push('cap6', load, [{ house_number: 5, street_name: 'Long', city: 'C'.repeat(200000), full_address: '5 Long St ' + 'x'.repeat(200000), lat: 44, lon: -123 }])
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.equal(r.body.accepted, 1)
+    const stored = (await raw(`SELECT length(label) AS l, length(search) AS s, length(city) AS c FROM dispatcher_address_rows WHERE load_id = '${load}'`))[0]
+    assert.ok(stored.l <= addressing.ADDR_LIMITS.text && stored.c <= addressing.ADDR_LIMITS.text && stored.s <= addressing.ADDR_LIMITS.search, JSON.stringify(stored))
+})
+
+test('rows already saved with long text or beyond the cap are listed and loaded as they are (older versions wrote them)', async () => {
+    await source('old1')
+    await raw(`INSERT INTO dispatcher_address_rows (source_id, load_id, active, kind, label, search, street, house_number, lat, lon)
+               SELECT 'old1', 'oldload', true, 'points', repeat('L', 5000) || g, 'l ' || g, 'OLD ST', g, 44, -123 FROM generate_series(1, 12) g`)
+    await raw(`UPDATE dispatcher_address_sources SET status = 'ok', record_count = 12 WHERE id = 'old1'`)
+    await withLimits({ loadRows: 5, text: 100 }, async () => {
+        const list = await call('GET /dispatcher/address/sources', {})
+        assert.equal(list.status, 200, JSON.stringify(list.body))
+        const s = list.body.sources.find(x => x.id === 'old1')
+        assert.equal(s.record_count, 12, 'a source larger than the cap is still listed with its count')
+        const st = await call(`GET ${LOADS}/:loadid`, { sourceid: 'old1', loadid: 'oldload' })
+        assert.equal(st.body.state, 'live')
+    })
+    assert.equal((await facts('old1')).live_rows, 12)
+    assert.equal((await raw(`SELECT length(label) AS l FROM dispatcher_address_rows WHERE source_id = 'old1' ORDER BY id LIMIT 1`))[0].l > 4000, true, 'saved text is untouched')
+})

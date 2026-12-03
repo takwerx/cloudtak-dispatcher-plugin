@@ -96,9 +96,14 @@ async function dispatcherUserGroups(config: ConfigStateless, email: string): Pro
     }
 }
 
+// Who made each request, kept for the rest of that request (the public geocoder allowance counts per person,
+// and a route must not check the token a second time to learn who that is).
+const accessCaller = new WeakMap<object, any>();
+
 // What the caller may do: `limited` says whether the admin's list is on; `allowed` whether this caller gets in.
 async function dispatcherAccess(config: ConfigStateless, req: any): Promise<{ allowed: boolean; limited: boolean; admin: boolean }> {
     const auth = await Auth.is_auth(config, req) as any;
+    if (req && typeof req === 'object') accessCaller.set(req, auth);
     const limit = await readDispatcherLimit(config);
     const isUser = !!auth && typeof auth.is_admin === 'function' && typeof auth.email === 'string' && auth.email.length > 0;
     const admin = isUser && auth.is_admin() === true;
@@ -116,6 +121,68 @@ async function requireDispatcherAccess(config: ConfigStateless, req: any): Promi
     if (!access.allowed) throw new Err(403, null, ACCESS_DENIED);
 }
 // </access-gate>
+
+// ── Public geocoder allowance ───────────────────────────────────────────────────
+// Every lookup that goes to the public geocoder (OpenStreetMap Nominatim) leaves from this server's one
+// address, and its usage policy allows about one request a second from one address. Without a limit, one
+// signed-in user could get the whole server blocked for everybody (seen on a test box: two quick bursts of
+// 20 lookups and OpenStreetMap began answering with a block page, HTTP 629). So the server as a
+// whole stays at the public policy (a burst of 3, then one a second), and each user has a smaller share
+// (a burst of 8, then one more every 4 seconds), so one user cannot use up the allowance of the others.
+// Typing an address takes a handful of lookups. Over the allowance a lookup gets no public results (local results are
+// still returned) and the answer says `limited: true`. Nothing errors, because the form falls back to the
+// TAK-CAD proxy on any error and that would only ask the geocoder again. Both proxies draw on the same
+// allowance: the counters live on globalThis because CloudTAK loads each route file on its own. The same
+// block is in plugin-addressing.ts and plugin-takcad.ts; plugin/test/osm-limit-server.test.ts fails if
+// the two copies differ, and cuts this block out of the real file and runs it.
+// <osm-limit>
+const OSM_USER_BURST = 8;
+const OSM_USER_REFILL_MS = 4000;
+const OSM_ALL_BURST = 3;
+const OSM_ALL_REFILL_MS = 1000;
+const OSM_MAX_USERS = 2000;
+const OSM_IDLE_MS = 10 * 60 * 1000;
+type OsmBucket = { tokens: number; at: number };
+const OSM_STATE_KEY = Symbol.for('dispatcher.osm-allowance');
+function osmState(): { users: Map<string, OsmBucket>; all: OsmBucket } {
+    const g = globalThis as any;
+    if (!g[OSM_STATE_KEY]) g[OSM_STATE_KEY] = { users: new Map<string, OsmBucket>(), all: { tokens: OSM_ALL_BURST, at: Date.now() } };
+    return g[OSM_STATE_KEY];
+}
+function osmRefill(b: OsmBucket, burst: number, refillMs: number, now: number): void {
+    b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) / refillMs);
+    b.at = now;
+}
+// One lookup for this caller: true and it is counted, or false and nothing is counted.
+function osmTake(key: string, now: number = Date.now()): boolean {
+    const st = osmState();
+    osmRefill(st.all, OSM_ALL_BURST, OSM_ALL_REFILL_MS, now);
+    let u = st.users.get(key);
+    if (!u) {
+        if (st.users.size >= OSM_MAX_USERS) {
+            for (const [k, v] of st.users) if (now - v.at > OSM_IDLE_MS) st.users.delete(k);
+            while (st.users.size >= OSM_MAX_USERS) st.users.delete(st.users.keys().next().value as string);
+        }
+        u = { tokens: OSM_USER_BURST, at: now };
+        st.users.set(key, u);
+    } else {
+        osmRefill(u, OSM_USER_BURST, OSM_USER_REFILL_MS, now);
+    }
+    if (u.tokens < 1 || st.all.tokens < 1) return false;
+    u.tokens -= 1;
+    st.all.tokens -= 1;
+    return true;
+}
+// Who is asking: the signed-in person, or the resource token (layer or connection) as one caller. Read from
+// what the access gate saw for this request (no second token check); a request it never saw shares one allowance.
+function osmAllow(_config: ConfigStateless, req: any): boolean {
+    const auth = req && typeof req === 'object' ? accessCaller.get(req) : undefined;
+    let key = 'unknown';
+    if (auth && typeof auth.email === 'string' && auth.email) key = 'u:' + auth.email.toLowerCase();
+    else if (auth) key = 't:' + String(auth.type ?? '') + ':' + String(auth.id ?? '');
+    return osmTake(key);
+}
+// </osm-limit>
 
 // ── Pure helpers (also exercised by plugin/test/addressing-server.test.ts) ───────────────────
 // <addressing-pure>
@@ -445,7 +512,61 @@ export function wktColumn(columns: string[], rows: Record<string, unknown>[]): s
     return columns.find(c => head.some(r => wktPoint(r[c]))) ?? null;
 }
 
+// Limits on what an admin can write (ops #1599). They apply when rows are written, never when saved rows are
+// read or searched: data saved by an older version stays as it is. Real address data is far below all of them.
+export const ADDR_LIMITS = {
+    loadRows: 5_000_000,   // rows in one load (a file upload, or one web pull)
+    sources: 200,          // address sources on one CloudTAK
+    text: 1000,            // characters kept of any one text value of a row
+    search: 3000,          // the search text built from a name and its aliases
+    mapping: 100,          // fields in a column mapping (a few dozen exist)
+    nameKey: 100,          // characters of a mapping key
+};   // (a test may lower these)
+const IN_ROW_FIELDS = ['house_number', 'prefix_dir', 'pre_mod', 'pre_type', 'street_name', 'street_type', 'suffix_dir', 'full_street',
+    'unit_type', 'unit', 'city', 'state', 'zip', 'full_address', 'status', 'street1', 'street2', 'street3', 'street4', 'city_state_zip',
+    'name', 'aliases', 'category', 'address', 'lat', 'lon'] as const;
+
+// The row as the server will read it: only the known fields, text cut to ADDR_LIMITS.text, a list cut to 20
+// items. A row of a few megabytes costs no more to shape than a normal one.
+export function clipInRow(r: InRow): InRow {
+    const out: Record<string, unknown> = {};
+    const src = (r && typeof r === 'object' ? r : {}) as Record<string, unknown>;
+    for (const k of IN_ROW_FIELDS) {
+        let v = src[k];
+        if (v === undefined) continue;
+        if (Array.isArray(v)) v = v.slice(0, 20);
+        out[k] = typeof v === 'string' ? v.slice(0, ADDR_LIMITS.text) : v;
+    }
+    return out as InRow;
+}
+
+// A shaped row with every text value held to its limit (a label built from several long parts is cut too).
+export function clipDbRow(r: DbRow): DbRow {
+    const cut = (v: string | null, max = ADDR_LIMITS.text) => v == null ? v : v.slice(0, max);
+    return {
+        ...r,
+        label: r.label.slice(0, ADDR_LIMITS.text), search: r.search.slice(0, ADDR_LIMITS.search),
+        street: cut(r.street), unit: cut(r.unit), city: cut(r.city), state: cut(r.state), zip: cut(r.zip),
+        name: cut(r.name), aliases: cut(r.aliases), category: cut(r.category), address: cut(r.address),
+        streets: r.streets ? r.streets.slice(0, 4).map(x => x.slice(0, ADDR_LIMITS.text)) : null,
+    };
+}
+
+// Whether a column mapping is within the limits: how many fields, how long a field name.
+export function mappingProblem(m: Record<string, string> | undefined | null): string | null {
+    if (!m) return null;
+    const keys = Object.keys(m);
+    if (keys.length > ADDR_LIMITS.mapping) return `A column mapping can hold up to ${ADDR_LIMITS.mapping} fields`;
+    if (keys.some(k => k.length > ADDR_LIMITS.nameKey)) return `A field name in a column mapping can be up to ${ADDR_LIMITS.nameKey} characters`;
+    return null;
+}
+
 export function toDbRow(kind: SourceKind, r: InRow): { row: DbRow | null; reason?: string } {
+    const out = shapeRow(kind, clipInRow(r));
+    return out.row ? { ...out, row: clipDbRow(out.row) } : out;
+}
+
+function shapeRow(kind: SourceKind, r: InRow): { row: DbRow | null; reason?: string } {
     const lat = num(r.lat), lon = num(r.lon);
     const hasPt = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
     // Numbers that cannot be degrees (state plane feet, metres) get their own reason: the file has
@@ -955,6 +1076,21 @@ async function requireAdmin(config: ConfigStateless, req: any): Promise<void> {
     if (!user.is_admin()) throw new Err(403, null, 'Only a CloudTAK system admin can change local address data');
 }
 
+// Rows staged so far for a load, so a load cannot grow past ADDR_LIMITS.loadRows. Kept in memory for speed; a load
+// this process has not seen (after a restart, or a half-finished load) is counted from the table once.
+const stagedRows = new Map<string, number>();
+async function stagedCount(config: ConfigStateless, loadId: string): Promise<number> {
+    const known = stagedRows.get(loadId);
+    if (known !== undefined) return known;
+    const r = await query<{ n: number }>(config, sql`SELECT count(*)::int AS n FROM dispatcher_address_rows WHERE load_id = ${loadId}`);
+    return r.length ? Number(r[0].n) : 0;
+}
+function noteStaged(loadId: string, n: number): void {
+    stagedRows.delete(loadId);
+    stagedRows.set(loadId, n);
+    while (stagedRows.size > 100) stagedRows.delete(stagedRows.keys().next().value as string);
+}
+
 const ROW_COLS = sql`kind, label, search, street, house_number, unit, city, state, zip, streets, name, aliases, category, address, lat, lon, resolved`;
 
 async function insertRows(config: ConfigStateless, sourceId: string, loadId: string, rows: DbRow[]): Promise<void> {
@@ -1214,6 +1350,7 @@ async function pullSource(config: ConfigStateless, src: SourceRow): Promise<Sour
     try {
         await config.pg.execute(sql`UPDATE dispatcher_address_sources SET status = 'loading', last_error = NULL WHERE id = ${src.id}`);
         const keep = src.status_keep && src.status_keep.length ? new Set(src.status_keep.map(normText)) : null;
+        let pulled = 0;
         const take = async (props: Record<string, unknown>[], geoms: (any | null)[]) => {
             const rows: DbRow[] = [];
             props.forEach((p, i) => {
@@ -1222,6 +1359,8 @@ async function pullSource(config: ConfigStateless, src: SourceRow): Promise<Sour
                 const { row } = toDbRow(src.kind, inRow);
                 if (row) rows.push(row); else dropped++;
             });
+            pulled += rows.length;
+            if (pulled > ADDR_LIMITS.loadRows) throw new Err(413, null, `The web address has more than ${ADDR_LIMITS.loadRows.toLocaleString('en-US')} usable addresses, which is more than one source can hold. The data already loaded is kept.`);
             if (rows.length) await insertRows(config, src.id, loadId, rows);
         };
         let dataAsOf: string | null = null;
@@ -1606,9 +1745,9 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             mode: Type.Union([Type.Literal('file'), Type.Literal('url')]),
             url: Type.Optional(Type.String({ maxLength: 2000 })),
             refresh_hours: Type.Optional(Type.Integer({ minimum: 1, maximum: 24 * 90 })),
-            mapping: Type.Optional(Type.Record(Type.String(), Type.String())),
-            status_keep: Type.Optional(Type.Array(Type.String())),
-            data_as_of: Type.Optional(Type.String()),
+            mapping: Type.Optional(Type.Record(Type.String(), Type.String({ maxLength: 200 }), { maxProperties: ADDR_LIMITS.mapping })),
+            status_keep: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 500 })),
+            data_as_of: Type.Optional(Type.String({ maxLength: 100 })),
         }),
         res: Type.Any(),
     }, async (req, res) => {
@@ -1618,6 +1757,10 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             const b = req.body;
             if (b.mode === 'url' && !b.url) throw new Err(400, null, 'A web address is required for a web source');
             if (b.url && !/^https?:\/\//i.test(b.url)) throw new Err(400, null, 'The web address must start with http:// or https://');
+            const bad = mappingProblem(b.mapping);
+            if (bad) throw new Err(400, null, bad);
+            const have = await query<{ n: number }>(config, sql`SELECT count(*)::int AS n FROM dispatcher_address_sources`);
+            if (Number(have[0]?.n ?? 0) >= ADDR_LIMITS.sources) throw new Err(400, null, `There can be up to ${ADDR_LIMITS.sources} address sources. Delete one you no longer use first.`);
             const id = randomUUID();
             await config.pg.execute(sql`
                 INSERT INTO dispatcher_address_sources (id, kind, name, mode, url, refresh_hours, mapping, status_keep, data_as_of)
@@ -1635,14 +1778,14 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Update Address Source',
         group: 'Dispatcher',
         description: 'Change a source\'s name, web address, interval, mapping or as-of date (admin only)',
-        params: Type.Object({ sourceid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }) }),
         body: Type.Object({
             name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
             url: Type.Optional(Type.String({ maxLength: 2000 })),
             refresh_hours: Type.Optional(Type.Integer({ minimum: 1, maximum: 24 * 90 })),
-            mapping: Type.Optional(Type.Record(Type.String(), Type.String())),
-            status_keep: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Null()])),
-            data_as_of: Type.Optional(Type.String()),
+            mapping: Type.Optional(Type.Record(Type.String(), Type.String({ maxLength: 200 }), { maxProperties: ADDR_LIMITS.mapping })),
+            status_keep: Type.Optional(Type.Union([Type.Array(Type.String({ maxLength: 200 }), { maxItems: 500 }), Type.Null()])),
+            data_as_of: Type.Optional(Type.String({ maxLength: 100 })),
         }),
         res: Type.Any(),
     }, async (req, res) => {
@@ -1653,6 +1796,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             const b = req.body;
             if (b.name !== undefined && !b.name.trim()) throw new Err(400, null, 'A source needs a name');
             if (b.url !== undefined && b.url && !/^https?:\/\//i.test(b.url)) throw new Err(400, null, 'The web address must start with http:// or https://');
+            const bad = mappingProblem(b.mapping);
+            if (bad) throw new Err(400, null, bad);
             // Only the fields sent change; every other column keeps its value as it is when the
             // UPDATE runs, not as it was read above. A rename that waits on a running commit (which
             // holds this row) must not put back the old as-of date afterwards (#108).
@@ -1678,7 +1823,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Delete Address Source',
         group: 'Dispatcher',
         description: 'Remove a source and all its rows (admin only)',
-        params: Type.Object({ sourceid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
@@ -1699,7 +1844,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Start Address Load',
         group: 'Dispatcher',
         description: 'Begin a staged load for a file source (admin only)',
-        params: Type.Object({ sourceid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
@@ -1718,7 +1863,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Add Address Load Rows',
         group: 'Dispatcher',
         description: 'Add a batch of mapped rows to a staged load (admin only, up to 2000 per call)',
-        params: Type.Object({ sourceid: Type.String(), loadid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }), loadid: Type.String({ maxLength: 64 }) }),
         body: Type.Object({ rows: Type.Array(Type.Any(), { maxItems: 2000 }) }),
         res: Type.Any(),
     }, async (req, res) => {
@@ -1733,7 +1878,14 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 if (row) rows.push(row);
                 else reasons[reason ?? 'unusable'] = (reasons[reason ?? 'unusable'] ?? 0) + 1;
             }
-            if (rows.length) await insertRows(config, src.id, req.params.loadid, rows);
+            if (rows.length) {
+                const have = await stagedCount(config, req.params.loadid);
+                if (have + rows.length > ADDR_LIMITS.loadRows) {
+                    throw new Err(413, null, `One load can hold up to ${ADDR_LIMITS.loadRows.toLocaleString('en-US')} addresses. Split the file into smaller sources.`);
+                }
+                await insertRows(config, src.id, req.params.loadid, rows);
+                noteStaged(req.params.loadid, have + rows.length);
+            }
             res.json({ accepted: rows.length, dropped: req.body.rows.length - rows.length, reasons });
         } catch (err) {
             Err.respond(err, res);
@@ -1744,10 +1896,10 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Commit Address Load',
         group: 'Dispatcher',
         description: 'Make the staged load live and drop the previous rows (admin only)',
-        params: Type.Object({ sourceid: Type.String(), loadid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }), loadid: Type.String({ maxLength: 64 }) }),
         body: Type.Object({
-            data_as_of: Type.Optional(Type.String()),
-            dropped: Type.Optional(Type.Integer({ minimum: 0 })),
+            data_as_of: Type.Optional(Type.String({ maxLength: 100 })),
+            dropped: Type.Optional(Type.Integer({ minimum: 0, maximum: 2147483647 })),
         }),
         res: Type.Any(),
     }, async (req, res) => {
@@ -1755,6 +1907,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             await requireDispatcherAccess(config, req);
             await requireAdmin(config, req);
             const src = await sourceById(config, req.params.sourceid);
+            stagedRows.delete(req.params.loadid);
             try {
                 const out = await commitLoad(config, src, req.params.loadid, req.body.data_as_of ?? null, req.body.dropped ?? 0);
                 res.json({ source: out, unresolved: await unresolvedOf(config, src) });
@@ -1773,12 +1926,13 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Abort Address Load',
         group: 'Dispatcher',
         description: 'Throw away a staged load (admin only); a live load is kept',
-        params: Type.Object({ sourceid: Type.String(), loadid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }), loadid: Type.String({ maxLength: 64 }) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
             await requireDispatcherAccess(config, req);
             await requireAdmin(config, req);
+            stagedRows.delete(req.params.loadid);
             const cancelled = await failLoad(config, req.params.sourceid, req.params.loadid, 'Upload cancelled');
             res.json({ ok: true, cancelled });
         } catch (err) {
@@ -1792,7 +1946,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Get Address Load State',
         group: 'Dispatcher',
         description: 'Whether a staged load is still being made live, is live, is waiting, or is gone (admin only)',
-        params: Type.Object({ sourceid: Type.String(), loadid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }), loadid: Type.String({ maxLength: 64 }) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
@@ -1812,7 +1966,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Probe Address URL',
         group: 'Dispatcher',
         description: 'Read a web address once: columns, a few sample rows, count and last edit (admin only)',
-        body: Type.Object({ url: Type.String({ maxLength: 2000 }), kind: Type.Optional(Type.String()) }),
+        body: Type.Object({ url: Type.String({ maxLength: 2000 }), kind: Type.Optional(Type.String({ maxLength: 20 })) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
@@ -1833,7 +1987,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         name: 'Refresh Address Source',
         group: 'Dispatcher',
         description: 'Pull a web source now (admin only)',
-        params: Type.Object({ sourceid: Type.String() }),
+        params: Type.Object({ sourceid: Type.String({ maxLength: 64 }) }),
         res: Type.Any(),
     }, async (req, res) => {
         try {
@@ -1863,7 +2017,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
         try {
             await requireDispatcherAccess(config, req);
             const settings = await readSettings(config);
-            const q = String(req.query.q ?? '').trim();
+            // A typed address is short; a longer text is cut, not refused.
+            const q = String(req.query.q ?? '').trim().slice(0, 200);
             const lim = req.query.limit ?? settings.result_limit;
             let local: Suggestion[] = [];
             if (settings.enabled && q.length >= settings.min_chars) {
@@ -1872,12 +2027,14 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 catch (err) { console.warn('[dispatcher] local suggest failed', err); }
             }
             let osm: Suggestion[] = [];
+            let limited = false;
             if (local.length < lim && q.length >= 4 && req.query.local_only !== '1') {
-                osm = await osmSuggest(q, lim - local.length, settings);
+                if (osmAllow(config, req)) osm = await osmSuggest(q, lim - local.length, settings);
+                else limited = true;
             }
             const seen = new Set(local.map(s => normText(s.label)));
             const merged = [...local, ...osm.filter(s => !seen.has(normText(s.label)))].slice(0, lim);
-            res.json({ suggestions: merged, settings: { enabled: settings.enabled, min_chars: settings.min_chars } });
+            res.json({ suggestions: merged, settings: { enabled: settings.enabled, min_chars: settings.min_chars }, ...(limited ? { limited: true } : {}) });
         } catch (err) {
             Err.respond(err, res);
         }
@@ -1908,11 +2065,14 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 }
                 catch (err) { console.warn('[dispatcher] local reverse failed', err); }
             }
+            let limited = false;
             if (!best && req.query.local_only !== '1') {
-                best = await osmReverse(req.query.lat, req.query.lon);
-                if (best) best.distance = distanceM(req.query.lat, req.query.lon, best.lat, best.lon);
+                if (osmAllow(config, req)) {
+                    best = await osmReverse(req.query.lat, req.query.lon);
+                    if (best) best.distance = distanceM(req.query.lat, req.query.lon, best.lat, best.lon);
+                } else limited = true;
             }
-            res.json({ suggestion: best, alternates, settings: { enabled: settings.enabled } });
+            res.json({ suggestion: best, alternates, settings: { enabled: settings.enabled }, ...(limited ? { limited: true } : {}) });
         } catch (err) {
             Err.respond(err, res);
         }
