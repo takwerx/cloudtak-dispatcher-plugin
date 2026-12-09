@@ -31,6 +31,10 @@ const NAME_MAX = 64;
 // poll yet (prevents a second Core Event being created by an update right after create).
 const coreIds = new Map<string, string>();
 
+// incident id → the Core Event this browser made to replace one CloudTAK deleted (retention, CloudTAK 14.13.0).
+// `dead` is the id the board may still show for up to one refresh; while it does, `id` is the Core Event to use.
+const replacedIds = new Map<string, { dead: string; id: string }>();
+
 // channel name → TAK channel bitpos (Core Events are shared by bitpos).
 let bitposCache: Map<string, number> | null = null;
 
@@ -67,6 +71,55 @@ function endedFor(m: MarkerIncident): string | null {
     return new Date(closedMarkerEndMs(new Date(m.closedAt).getTime(), closedMarkerMinutes())).toISOString();
 }
 
+// The Core Event id to use for this incident: the one the board gave, unless this browser has already
+// replaced it with a newer one the board has not shown yet.
+function knownCoreId(m: MarkerIncident): string | undefined {
+    const r = replacedIds.get(m.uid);
+    if (r && m.coreEventId === r.dead) return r.id;
+    return m.coreEventId || coreIds.get(m.uid) || undefined;
+}
+
+// CloudTAK 14.13.0 can delete a closed Event some days after it ended (admin setting). Its Core Event
+// routes then answer 404 "Item Not Found" (std() keeps the message, not the status code).
+function isGone(err: unknown): boolean {
+    return err instanceof Error && /item not found|status code: 404/i.test(err.message);
+}
+
+// Make the Core Event for an incident (shared with its channel) and save its id on the incident.
+// `replaces` is the id that no longer exists in CloudTAK, when this makes a new one for it.
+async function createCoreEvent(m: MarkerIncident, body: Record<string, unknown>, replaces?: string): Promise<void> {
+    if (!m.channel) throw new Error('This broadcast event has no channel');
+    const created = await std('/api/core/event', {
+        method: 'POST',
+        body: {
+            ...body,
+            // Other dispatchers in the channel update it too.
+            editable: true,
+            channels: [await channelBitpos(m.channel)],
+        },
+    }) as { id: string };
+    coreIds.set(m.uid, created.id);
+    if (!replaces) {
+        await patchIncident(m.uid, { core_event_id: created.id });
+        return;
+    }
+    replacedIds.set(m.uid, { dead: replaces, id: created.id });
+    const saved = (await patchIncident(m.uid, { core_event_id: created.id, replace_core_event_id: replaces })).core_event_id;
+    // The server kept the old id (an older server that does not know the replace, or the incident has no
+    // id any more): keep using the new Core Event for as long as this page stays open.
+    if (!saved || saved === created.id || saved === replaces) return;
+    // Another dispatcher replaced it first and its Core Event is the one saved. Take that one, send the
+    // update to it, and end the one just made so it does not stay on devices.
+    coreIds.set(m.uid, saved);
+    replacedIds.set(m.uid, { dead: replaces, id: saved });
+    await std(`/api/core/event/${encodeURIComponent(created.id)}`, {
+        method: 'PATCH',
+        body: { ended: new Date(Date.now() + WITHDRAW_MS).toISOString() },
+    });
+    // `body` is the update shape: it has no channels or editable (see upsertCoreEvent).
+    await std(`/api/core/event/${encodeURIComponent(saved)}`, { method: 'PATCH', body });
+}
+
 // Create or update this incident's Core Event.
 async function upsertCoreEvent(m: MarkerIncident): Promise<void> {
     if (!m.channel) throw new Error('This broadcast event has no channel');
@@ -84,26 +137,22 @@ async function upsertCoreEvent(m: MarkerIncident): Promise<void> {
         style: { icon: INCIDENT_ICON },
     };
 
-    const known = m.coreEventId || coreIds.get(m.uid);
+    const known = knownCoreId(m);
     if (known) {
         // Only the Core Event's creator may send `channels` or `editable` (CloudTAK answers 403
         // otherwise), and another dispatcher is often the one updating. Neither changes after
         // create, so updates leave them out.
-        await std(`/api/core/event/${encodeURIComponent(known)}`, { method: 'PATCH', body });
+        try {
+            await std(`/api/core/event/${encodeURIComponent(known)}`, { method: 'PATCH', body });
+        } catch (err) {
+            if (!isGone(err)) throw err;
+            // CloudTAK deleted the Core Event (retention): make a new one and save its id.
+            await createCoreEvent(m, body, known);
+        }
         return;
     }
 
-    const created = await std('/api/core/event', {
-        method: 'POST',
-        body: {
-            ...body,
-            // Other dispatchers in the channel update it too.
-            editable: true,
-            channels: [await channelBitpos(m.channel)],
-        },
-    }) as { id: string };
-    coreIds.set(m.uid, created.id);
-    await patchIncident(m.uid, { core_event_id: created.id });
+    await createCoreEvent(m, body);
 }
 
 /** Put the incident in front of field users, or refresh it after a change. */
@@ -134,7 +183,7 @@ export async function closeIncidentInField(mapStore: MapStore, m: MarkerIncident
  */
 export async function withdrawIncident(mapStore: MapStore, m: MarkerIncident): Promise<void> {
     if (m.delivery === 'broadcast') {
-        const known = m.coreEventId || coreIds.get(m.uid);
+        const known = knownCoreId(m);
         if (!known) return;
         // A closed incident already ending (or ended) sooner must not be pushed back out —
         // moving `ended` later would put an expired marker back on devices. Go by the end time
@@ -150,10 +199,15 @@ export async function withdrawIncident(mapStore: MapStore, m: MarkerIncident): P
             }
             if (!shouldWithdraw(ending)) return;
         }
-        await std(`/api/core/event/${encodeURIComponent(known)}`, {
-            method: 'PATCH',
-            body: { ended: new Date(Date.now() + WITHDRAW_MS).toISOString() },
-        });
+        try {
+            await std(`/api/core/event/${encodeURIComponent(known)}`, {
+                method: 'PATCH',
+                body: { ended: new Date(Date.now() + WITHDRAW_MS).toISOString() },
+            });
+        } catch (err) {
+            // CloudTAK already deleted it (retention): nothing is left on devices to take off.
+            if (!isGone(err)) throw err;
+        }
     } else {
         await removeIncidentMarker(mapStore, m);
     }

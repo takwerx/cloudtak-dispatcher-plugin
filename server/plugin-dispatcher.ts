@@ -535,8 +535,12 @@ function normOpenSetting(key: string, value: unknown): unknown {
 // The Core Event link of an incident is read back by every other dispatcher's browser, which then
 // updates or ends THAT Core Event with its own sign-in. So a browser may not point an incident at
 // someone else's Core Event: the link is set once (by the browser that made the Core Event), looks
-// like an id, and stays (clearing it and setting another would be the same thing, and no plugin
-// build clears it). Text fields get a cap, as notes do.
+// like an id, and stays (clearing it is never accepted). One exception: CloudTAK can delete a closed
+// Event after its retention days (CloudTAK 14.13.0), and then the saved id points at nothing. A browser
+// that finds this out makes a new Core Event and sends its id with `replace_core_event_id` set to the id
+// it found gone. That is taken only when it is the id saved now, so two dispatchers who both find it gone
+// cannot overwrite each other: the first save wins, and the second keeps the saved id. Text fields get a
+// cap, as notes do.
 // <fields-pure>
 const CORE_EVENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const INCIDENT_TYPE_FIELD_MAX = 200;
@@ -547,9 +551,13 @@ const EVENT_NAME_MAX = 120;
 const FEED_NAME_MAX = 200;
 const FEED_GUID_MAX = 100;
 
-function nextCoreEventId(current: string | null, sent: string | undefined): string | null {
+function nextCoreEventId(current: string | null, sent: string | undefined, replaces?: string): string | null {
     const v = (sent ?? '').trim();
-    if (!v || current) return current;
+    if (!v) return current;
+    if (current) {
+        // Replaced only when the browser names the id saved now as the one that is gone.
+        if (v === current || (replaces ?? '').trim() !== current) return current;
+    }
     if (!CORE_EVENT_ID.test(v)) throw new Err(400, null, 'That is not a Core Event id');
     return v;
 }
@@ -1733,6 +1741,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
             details: Type.Optional(Type.String()),
             report_number: Type.Optional(Type.String()),
             core_event_id: Type.Optional(Type.String({ maxLength: 200 })),
+            // The id CloudTAK no longer has; see nextCoreEventId in <fields-pure>.
+            replace_core_event_id: Type.Optional(Type.String({ maxLength: 200 })),
             status: Type.Optional(Type.Union([Type.Literal('active'), Type.Literal('closed')])),
             // Read only when status goes active → closed (required then); see <disposition-pure>.
             disposition: Type.Optional(Type.String()),
@@ -1804,8 +1814,8 @@ export default async function router(schema: Schema, config: ConfigStateless) {
                 const moved = locationNote(cur, next);
                 if (moved) next.notes = [...next.notes, { text: moved, time: now }];
 
-                // Core Event link: set once, see <fields-pure>.
-                const coreEventId = nextCoreEventId(cur.core_event_id, b.core_event_id);
+                // Core Event link: set once, or replaced when CloudTAK lost it, see <fields-pure>.
+                const coreEventId = nextCoreEventId(cur.core_event_id, b.core_event_id, b.replace_core_event_id);
 
                 // Closing stamps closed_at and clears every unit still on the incident with that
                 // same time; reopening clears closed_at (cleared units stay cleared).
