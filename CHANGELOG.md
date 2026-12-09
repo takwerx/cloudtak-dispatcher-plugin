@@ -2,13 +2,16 @@
 
 ## 1.8.5
 
-Support for the TAK-CAD beta, and a Street View button.
+Support for the TAK-CAD beta, a Street View button, and a fix for reopened incidents.
 
 - **TAK-CAD beta:** you can now create incidents from Dispatcher on a TAK Server that runs the TAK-CAD beta.
   Before, a new incident got the wrong uid, so the screen could not find it, and the next save made a copy.
   The alpha still works as before.
 - **Street View:** an incident with a location has a **Street View** button. It opens Google Street View for
   that point in its own window, which you can move and resize.
+- **A reopened incident reaches field devices again** when CloudTAK deleted its closed Event. Before, the
+  incident showed as active on the board, but field devices did not get it. Now Dispatcher makes a new
+  Event for the incident and sends it.
 - Known problem (TAK-CAD mode, alpha and beta): notes are not saved in TAK-CAD. A fix will come later.
 
 ## 1.8.4
