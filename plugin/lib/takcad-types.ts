@@ -118,6 +118,8 @@ export interface IncidentRef {
     status:                    string;
     notes:                     Note[];
     vehicleUidsRequested:      string[];
+    tasking?:                  boolean;        // TAK-CAD beta: required on insert (absent in alpha)
+    lastUpdateTime?:           string | null;  // TAK-CAD beta: set by the server
 }
 
 // server DTO: tak.server.plugins.dto.IncidentMetadata

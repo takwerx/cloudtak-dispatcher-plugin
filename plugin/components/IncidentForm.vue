@@ -441,6 +441,7 @@ import { askAgain, BUSY_LINE, BUSY_CLICK_LINE } from '../lib/address-busy.ts';
 import { streetWithUnit, detailsWithPlace, unitChoices, unitNamed, sameUnit, joinAddress, splitAddress } from '../lib/address-form.ts';
 import type { IncidentRef, IncidentTypeRef } from '../lib/takcad-types.ts';
 import { STATUS_ACTIVE } from '../lib/takcad-types.ts';
+import { savedIncidentUid } from '../lib/takcad-insert.ts';
 import { dropIncidentMarker, postMissionCallLog, postFeedChat } from '../lib/map-marker.ts';
 import { showIncident } from '../lib/field-delivery.ts';
 import { incidentTypeOptions, incidentTypeLabel } from '../lib/incident-types.ts';
@@ -1002,18 +1003,22 @@ async function submitTakCad(address: string) {
         firstResponderArrivalTime: existing?.firstResponderArrivalTime ?? null,
         incidentCompletionTime:    existing?.incidentCompletionTime    ?? null,
         sourceSystem: existing?.sourceSystem ?? { uid: crypto.randomUUID(), name: 'CloudTAK', platform: 'OTHER' },
+        // TAK-CAD beta refuses an incident with no tasking (NullPointerException). Alpha ignores it.
+        tasking:      existing?.tasking ?? false,
     };
 
     saving.value = true;
     try {
         const resp = props.uid ? await updateIncident(payload) : await insertIncident(payload);
         if (!resp.success) throw new Error(resp.errors?.join(', ') || 'Server returned failure');
+        // TAK-CAD beta saves a new incident under its own uid and returns it in result (lib/takcad-insert.ts).
+        const savedUid = props.uid ? uid : savedIncidentUid(resp, uid);
 
         // CoT marker (best-effort)
         const feedCad = props.activeFeed ?? null;
         try {
             await dropIncidentMarker(mapStore, {
-                uid,
+                uid:        savedUid,
                 number,
                 name:       form.incidentType,
                 type:       form.incidentType,
@@ -1032,7 +1037,7 @@ async function submitTakCad(address: string) {
             const cadAddress = [form.streetName, form.city].filter(Boolean).join(', ');
             try {
                 await postMissionCallLog(feedCad.name, {
-                    uid, number, name: form.incidentType, type: form.incidentType,
+                    uid: savedUid, number, name: form.incidentType, type: form.incidentType,
                     address: cadAddress,
                     time: now,
                 });
@@ -1043,7 +1048,7 @@ async function submitTakCad(address: string) {
             } catch (e) { console.warn('[dispatcher] feed chat failed', e); }
         }
 
-        emit('saved', uid);
+        emit('saved', savedUid);
     } catch (e) {
         saveError.value = e instanceof Error ? e.message : String(e);
     } finally {
