@@ -441,7 +441,7 @@ import { askAgain, BUSY_LINE, BUSY_CLICK_LINE } from '../lib/address-busy.ts';
 import { streetWithUnit, detailsWithPlace, unitChoices, unitNamed, sameUnit, joinAddress, splitAddress } from '../lib/address-form.ts';
 import type { IncidentRef, IncidentTypeRef } from '../lib/takcad-types.ts';
 import { STATUS_ACTIVE } from '../lib/takcad-types.ts';
-import { savedIncidentUid } from '../lib/takcad-insert.ts';
+import { savedIncidentUid, insertWithTasking, withUpdateTasking } from '../lib/takcad-insert.ts';
 import { dropIncidentMarker, postMissionCallLog, postFeedChat } from '../lib/map-marker.ts';
 import { showIncident } from '../lib/field-delivery.ts';
 import { incidentTypeOptions, incidentTypeLabel } from '../lib/incident-types.ts';
@@ -1003,13 +1003,14 @@ async function submitTakCad(address: string) {
         firstResponderArrivalTime: existing?.firstResponderArrivalTime ?? null,
         incidentCompletionTime:    existing?.incidentCompletionTime    ?? null,
         sourceSystem: existing?.sourceSystem ?? { uid: crypto.randomUUID(), name: 'CloudTAK', platform: 'OTHER' },
-        // TAK-CAD beta refuses an incident with no tasking (NullPointerException). Alpha ignores it.
-        tasking:      existing?.tasking ?? false,
     };
 
     saving.value = true;
     try {
-        const resp = props.uid ? await updateIncident(payload) : await insertIncident(payload);
+        // `tasking`: the beta needs it on insert, the alpha refuses it (lib/takcad-insert.ts, ops #1987).
+        const resp = props.uid
+            ? await updateIncident(withUpdateTasking(payload, existing))
+            : await insertWithTasking(insertIncident, payload);
         if (!resp.success) throw new Error(resp.errors?.join(', ') || 'Server returned failure');
         // TAK-CAD beta saves a new incident under its own uid and returns it in result (lib/takcad-insert.ts).
         const savedUid = props.uid ? uid : savedIncidentUid(resp, uid);
