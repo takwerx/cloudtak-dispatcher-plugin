@@ -17,6 +17,12 @@ Use this when the call turns out to be somewhere else.
 
 The marker moves on the map. Units on the call get a chat message with the new address. A note keeps both the old and the new location. This also works after the incident is closed.
 
+### See the location in Street View
+
+Press **Street View**, beside **Coords** in the incident’s details. Google Street View for that spot opens in its own window. Move the window where you want it, for example to a second monitor. Press **Street View** on another incident and the same window shows that spot.
+
+Street View needs the internet and access to Google. Not every place has Street View pictures; then Google shows the map instead. Google gets the incident’s coordinates, but nothing else about the call.
+
 ### Add a caller or a report number
 
 - Another caller: press **+ Add caller**, next to **Callers**. Type the name and phone number, then press **Save**.

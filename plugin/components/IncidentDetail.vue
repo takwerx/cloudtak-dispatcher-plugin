@@ -108,6 +108,16 @@
                             style='font-size:11px'
                         >
                             {{ (inc.lat ?? 0).toFixed(6) }}, {{ (inc.lon ?? 0).toFixed(6) }}
+                            <button
+                                v-if='streetViewUrl(inc.lat, inc.lon)'
+                                class='btn btn-link btn-sm p-0 ms-1 text-decoration-none'
+                                style='font-size:12px'
+                                data-test='street-view'
+                                title='Open Google Street View for this location in its own window'
+                                @click='openStreetView(inc.lat, inc.lon)'
+                            >
+                                Street View
+                            </button>
                         </div>
                         <div class='col-4 text-muted'>
                             Dispatcher
@@ -773,6 +783,7 @@ import { stashDraft, takeDraft } from '../lib/undock-panes.ts';
 import { ASSIGN_REFUSAL_MS, isBusyRefusal, makeFlash } from '../lib/assign-refusal.ts';
 import type { Draft } from '../lib/undock.ts';
 import { revealInScrollBox } from '../lib/reveal.ts';
+import { streetViewUrl, openStreetView } from '../lib/street-view.ts';
 import {
     markerFor, applyIncident, assignAction, unitStatusAction, removeUnitAction, addNoteAction, reportNumberAction,
     callerAction, closeAction, reopenAction, flyToIncident as flyToMap,
