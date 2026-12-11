@@ -956,6 +956,9 @@ async function submitTakCad(address: string) {
 
     const uid = props.uid ?? crypto.randomUUID();
     const now = new Date().toISOString();
+    // When the incident happened (the form's time field). The marker's `Start:` shows this, not the time of the
+    // save: an edit used to reset it to the edit time (ops #2104).
+    const incidentTime = new Date(form.incidentTimeLocal).toISOString();
     // A new incident has its number from the form. An edit has none: read it back from the incident's marker
     // on the feed, so the marker keeps its number (ops #2104).
     let number = incidentNumber.value || '';
@@ -967,7 +970,7 @@ async function submitTakCad(address: string) {
         uid,
         incidentName: form.incidentType,
         incidentType: incidentTypeRef,
-        incidentTime: new Date(form.incidentTimeLocal).toISOString(),
+        incidentTime,
         status:       existing?.status ?? STATUS_ACTIVE,
         dispatcher:   dispatcher ? { name: dispatcher } : null,
         details:      form.details || null,
@@ -1029,7 +1032,7 @@ async function submitTakCad(address: string) {
                 address:    [form.streetName, form.city].filter(Boolean).join(', '),
                 lat:        form.lat!,
                 lon:        form.lon!,
-                time:       now,
+                time:       incidentTime,
                 dispatcher,
                 details:    form.details,
                 feedGuid:   feedCad?.guid,
