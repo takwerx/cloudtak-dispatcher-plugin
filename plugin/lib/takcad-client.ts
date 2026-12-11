@@ -11,6 +11,7 @@
 
 import { std } from '../../../src/std.ts';
 import Subscription from '../../../src/base/subscription.ts';
+import { numberFromFeatures } from './incident-number.ts';
 import type {
     IncidentRef, IncidentMetadata, IncidentTypeRef,
     VehicleRef, VehicleType,
@@ -163,6 +164,17 @@ export async function getMissionLog(missionName: string): Promise<{ content: str
         { method: 'GET' }
     ) as { items?: { content: string }[] } | null;
     return resp?.items ?? [];
+}
+
+// The number this incident was given when it was created. TAK-CAD itself keeps no number, and the feed's log
+// line carries no uid, so read it from the incident's marker on the feed (same uid): its callsign starts with it.
+// '' when the marker isn't on the feed, has no number, or the feed can't be read.
+export async function getIncidentNumber(feed: MissionRef, uid: string): Promise<string> {
+    try {
+        const resp = await std(`/api/marti/missions/${encodeURIComponent(feed.name)}/cot`, { method: 'GET' }) as
+            { features?: { id?: unknown; properties?: { callsign?: unknown } | null }[] } | null;
+        return numberFromFeatures(resp, uid);
+    } catch { return ''; }
 }
 
 // Post a free-text entry to the mission log.

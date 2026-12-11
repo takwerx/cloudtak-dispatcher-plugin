@@ -5,6 +5,7 @@ import SubscriptionChat from '../../../src/base/subscription-chat.ts';
 import ProfileConfig from '../../../src/base/profile.ts';
 import { dialablePhone, callersRemark, markerContactFor } from './marker-contact.ts';
 import type { MarkerCaller } from './marker-contact.ts';
+import { markerCallsign } from './incident-number.ts';
 
 // Re-exported so the components keep importing these from here.
 export { dialablePhone, callersRemark };
@@ -74,7 +75,7 @@ export async function dropIncidentMarker(mapStore: MapStore, incident: MarkerInc
         id:   incident.uid,
         type: 'Feature',
         properties: {
-            callsign: `${incident.number} ${incident.name}`,
+            callsign: markerCallsign(incident.number, incident.name),
             remarks:  buildRemarks(incident),
         },
         geometry: {
@@ -103,7 +104,7 @@ export async function updateIncidentMarker(mapStore: MapStore, incident: MarkerI
 }
 
 // Remove the marker from the map and its DataSync feed.
-export async function removeIncidentMarker(mapStore: MapStore, incident: MarkerIncident): Promise<void> {
+export async function removeIncidentMarker(mapStore: MapStore, incident: Pick<MarkerIncident, 'uid'>): Promise<void> {
     await mapStore.worker.db.remove(incident.uid, { mission: true });
 }
 

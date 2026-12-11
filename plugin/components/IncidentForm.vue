@@ -432,7 +432,7 @@ import { useMapStore } from '../../../src/stores/map.ts';
 import {
     getIncident, insertIncident, updateIncident,
     geocodeSearch, reverseGeocode, reverseSearch,
-    getNextIncidentNumber,
+    getNextIncidentNumber, getIncidentNumber,
 } from '../lib/takcad-client.ts';
 import type { GeocodeSuggestion, MissionRef } from '../lib/takcad-client.ts';
 import { suggestAddress, reverseAddress, getAddressSettings, badgeFor, distanceText } from '../lib/addressing.ts';
@@ -956,7 +956,10 @@ async function submitTakCad(address: string) {
 
     const uid = props.uid ?? crypto.randomUUID();
     const now = new Date().toISOString();
-    const number = incidentNumber.value || '';
+    // A new incident has its number from the form. An edit has none: read it back from the incident's marker
+    // on the feed, so the marker keeps its number (ops #2104).
+    let number = incidentNumber.value || '';
+    if (!number && props.uid && props.activeFeed) number = await getIncidentNumber(props.activeFeed, props.uid);
     const dispatcher = dispatcherStore.dispatcherName;
 
     const payload: IncidentRef = {
@@ -1033,8 +1036,9 @@ async function submitTakCad(address: string) {
             });
         } catch (e) { console.warn('[dispatcher] marker drop failed', e); }
 
-        // DataSync log
-        if (feedCad) {
+        // DataSync log and chat: once, when the incident is made. An edit that wrote them again put a
+        // second CALL FOR SERVICE line in the log, which made the next incident number skip (ops #2104).
+        if (feedCad && !props.uid) {
             const cadAddress = [form.streetName, form.city].filter(Boolean).join(', ');
             try {
                 await postMissionCallLog(feedCad.name, {
