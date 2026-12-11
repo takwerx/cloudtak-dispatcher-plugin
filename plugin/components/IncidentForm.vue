@@ -956,8 +956,8 @@ async function submitTakCad(address: string) {
 
     const uid = props.uid ?? crypto.randomUUID();
     const now = new Date().toISOString();
-    // A new incident has its number from the form. An edit has none: read it back from the feed's log line
-    // for this incident, so the marker keeps its number (ops #2104).
+    // A new incident has its number from the form. An edit has none: read it back from the incident's marker
+    // on the feed, so the marker keeps its number (ops #2104).
     let number = incidentNumber.value || '';
     if (!number && props.uid && props.activeFeed) number = await getIncidentNumber(props.activeFeed, props.uid);
     const dispatcher = dispatcherStore.dispatcherName;

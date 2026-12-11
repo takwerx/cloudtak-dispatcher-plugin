@@ -2,31 +2,34 @@
  * TAK-CAD incident number (ops #2104).
  *
  * TAK-CAD keeps no incident number. Dispatcher makes one when it creates the incident
- * (`getNextIncidentNumber`), puts it in the marker's callsign and writes it to the feed's mission log as
- * `CALL FOR SERVICE: <number> | <name> | ...` with `entryUid` set to the incident uid. An edit has no form
- * state to read the number from, so it reads it back from that log line.
+ * (`getNextIncidentNumber`) and puts it in front of the marker's callsign: `<number> <incident type>`.
+ * An edit has no form state to read the number from, so it reads it back from the marker already on the feed
+ * (same uid as the incident). The feed's log line carries no uid: TAK Server 5.8 stores no `entryUid` for it
+ * (box test, ops #2104), so the log can't be used to find an incident's number.
  *
  * Plain functions only (no CloudTAK import), so a test can run them with `node --test`.
  */
 
-export interface LogEntryRef {
-    content?: string;
-    entryUid?: string;
+// getNextIncidentNumber: the feed name sanitized to A-Z, 0-9 and single dashes (empty for a name with none), then `-` and a count of 3 or more digits.
+const NUMBER = /^(?:[A-Z0-9]+(?:-[A-Z0-9]+)*)?-\d{3,}$/;
+
+/** The number at the front of a marker callsign, or '' when the callsign has none (an incident type alone is not one). */
+export function numberFromCallsign(callsign: unknown): string {
+    if (typeof callsign !== 'string') return '';
+    const first = callsign.trim().split(/\s+/)[0] ?? '';
+    return NUMBER.test(first) ? first : '';
 }
 
-const CFS = /^CALL FOR SERVICE:\s*([^|]*?)\s*\|/;
+interface FeatureRef {
+    id?: unknown;
+    properties?: { callsign?: unknown } | null;
+}
 
-/**
- * The number the create wrote for this incident, or '' when the log has none.
- * A line with an empty number (written by an edit before this fix) is skipped, and the first
- * line with a number wins.
- */
-export function numberFromLog(entries: readonly LogEntryRef[] | null | undefined, uid: string): string {
+/** The number on the marker with this incident uid in a feed's feature collection (CloudTAK `missions/NAME/cot`), or ''. */
+export function numberFromFeatures(collection: { features?: readonly (FeatureRef | null)[] } | null | undefined, uid: string): string {
     if (!uid) return '';
-    for (const e of entries ?? []) {
-        if (!e || e.entryUid !== uid || typeof e.content !== 'string') continue;
-        const m = CFS.exec(e.content);
-        if (m && m[1]) return m[1];
+    for (const f of collection?.features ?? []) {
+        if (f && f.id === uid) return numberFromCallsign(f.properties?.callsign);
     }
     return '';
 }
