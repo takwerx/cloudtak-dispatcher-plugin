@@ -432,7 +432,7 @@ import { useMapStore } from '../../../src/stores/map.ts';
 import {
     getIncident, insertIncident, updateIncident,
     geocodeSearch, reverseGeocode, reverseSearch,
-    getNextIncidentNumber,
+    getNextIncidentNumber, getIncidentNumber,
 } from '../lib/takcad-client.ts';
 import type { GeocodeSuggestion, MissionRef } from '../lib/takcad-client.ts';
 import { suggestAddress, reverseAddress, getAddressSettings, badgeFor, distanceText } from '../lib/addressing.ts';
@@ -956,7 +956,10 @@ async function submitTakCad(address: string) {
 
     const uid = props.uid ?? crypto.randomUUID();
     const now = new Date().toISOString();
-    const number = incidentNumber.value || '';
+    // A new incident has its number from the form. An edit has none: read it back from the feed's log line
+    // for this incident, so the marker keeps its number (ops #2104).
+    let number = incidentNumber.value || '';
+    if (!number && props.uid && props.activeFeed) number = await getIncidentNumber(props.activeFeed, props.uid);
     const dispatcher = dispatcherStore.dispatcherName;
 
     const payload: IncidentRef = {

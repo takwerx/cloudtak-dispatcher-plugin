@@ -11,6 +11,7 @@
 
 import { std } from '../../../src/std.ts';
 import Subscription from '../../../src/base/subscription.ts';
+import { numberFromLog } from './incident-number.ts';
 import type {
     IncidentRef, IncidentMetadata, IncidentTypeRef,
     VehicleRef, VehicleType,
@@ -157,12 +158,19 @@ export async function createFeed(name: string, channel: string, description = ''
 
 // Read the mission log entries (for incident number counting).
 // CloudTAK's log route keys by mission NAME; entries carry a `content` field.
-export async function getMissionLog(missionName: string): Promise<{ content: string }[]> {
+export async function getMissionLog(missionName: string): Promise<{ content: string; entryUid?: string }[]> {
     const resp = await std(
         `/api/marti/missions/${encodeURIComponent(missionName)}/log`,
         { method: 'GET' }
-    ) as { items?: { content: string }[] } | null;
+    ) as { items?: { content: string; entryUid?: string }[] } | null;
     return resp?.items ?? [];
+}
+
+// The number this incident was given when it was created: it is in the feed's log line for the
+// incident (TAK-CAD itself keeps no number). '' when there is no such line or the log can't be read.
+export async function getIncidentNumber(feed: MissionRef, uid: string): Promise<string> {
+    try { return numberFromLog(await getMissionLog(feed.name), uid); }
+    catch { return ''; }
 }
 
 // Post a free-text entry to the mission log.

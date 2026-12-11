@@ -1,0 +1,68 @@
+// TAK-CAD mode with a DataSync feed (ops #2104):
+//   1. editing an incident kept no number in the marker callsign (" Fire")
+//   2. closing or deleting an incident left its marker on the feed and on field devices
+// Plain node, no CloudTAK:
+//   node --test plugin/test/takcad-number-close.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { numberFromLog, markerCallsign } from '../lib/incident-number.ts';
+
+const uid = 'fe0a7c86-1d2e-4f3a-9b8c-7d6e5f4a3b2c';
+const other = '11111111-2222-3333-4444-555555555555';
+const line = (n: string, u: string) => ({ content: `CALL FOR SERVICE: ${n} | Fire | Structure Fire | 12 Main St | 06:19`, entryUid: u });
+
+test('the number comes from the log line written at create, for this incident only', () => {
+    const log = [line('OPS2103-FEED-001', other), line('OPS2103-FEED-002', uid), { content: 'something else', entryUid: uid }];
+    assert.equal(numberFromLog(log, uid), 'OPS2103-FEED-002');
+    assert.equal(numberFromLog(log, other), 'OPS2103-FEED-001');
+});
+
+test('a line an edit wrote with an empty number is skipped, the first real number wins', () => {
+    const log = [line('', uid), line('OPS2103-FEED-001', uid), line('OPS2103-FEED-009', uid)];
+    assert.equal(numberFromLog(log, uid), 'OPS2103-FEED-001');
+});
+
+test('no log line, no uid, an unreadable log or odd entries give an empty number', () => {
+    assert.equal(numberFromLog([], uid), '');
+    assert.equal(numberFromLog(null, uid), '');
+    assert.equal(numberFromLog(undefined, uid), '');
+    assert.equal(numberFromLog([line('X-001', uid)], ''), '');
+    assert.equal(numberFromLog([{ content: 'CALL FOR SERVICE: X-001 | a', entryUid: undefined }], uid), '');
+    assert.equal(numberFromLog([{ entryUid: uid }, null as never, { content: 'CALL FOR SERVICE: nope', entryUid: uid }], uid), '');
+});
+
+test('the callsign has the number first, and no stray space when there is none', () => {
+    assert.equal(markerCallsign('OPS2103-FEED-001', 'Fire'), 'OPS2103-FEED-001 Fire');
+    assert.equal(markerCallsign('', 'Fire'), 'Fire');
+    assert.equal(markerCallsign('OPS2103-FEED-001', ''), 'OPS2103-FEED-001');
+});
+
+test('the marker callsign is built through markerCallsign', () => {
+    const src = readFileSync(new URL('../lib/map-marker.ts', import.meta.url), 'utf8');
+    assert.match(src, /callsign:\s*markerCallsign\(incident\.number,\s*incident\.name\)/);
+    assert.doesNotMatch(src, /callsign:\s*`\$\{incident\.number\} \$\{incident\.name\}`/);
+});
+
+test('an edit reads the number from the feed log before it resends the marker', () => {
+    const src = readFileSync(new URL('../components/IncidentForm.vue', import.meta.url), 'utf8');
+    const body = src.slice(src.indexOf('async function submitTakCad'));
+    const read = body.indexOf('getIncidentNumber(props.activeFeed, props.uid)');
+    assert.ok(read > 0, 'the edit looks the number up');
+    assert.ok(read < body.indexOf('dropIncidentMarker(mapStore'), 'the lookup comes before the marker is resent');
+    assert.match(body, /if \(!number && props\.uid && props\.activeFeed\)/);
+});
+
+test('closing or deleting a TAK-CAD incident takes its marker off the feed', () => {
+    const src = readFileSync(new URL('../components/IncidentListView.vue', import.meta.url), 'utf8');
+    const close = src.slice(src.indexOf('async function closeIncident()'), src.indexOf('async function confirmDelete()'));
+    const del = src.slice(src.indexOf('async function confirmDelete()'), src.indexOf('async function addNote()'));
+    assert.match(close, /await takeMarkerOffFeed\(check\.uid\)/);
+    assert.match(del, /await deleteIncident\(gone\);\s*\n\s*await takeMarkerOffFeed\(gone\)/);
+    const helper = src.slice(src.indexOf('async function takeMarkerOffFeed'), src.indexOf('async function closeIncident()'));
+    assert.match(helper, /removeIncidentMarker\(mapStore,\s*\{ uid \}\)/);
+    assert.match(helper, /catch/, 'best-effort: a failed remove must not undo the close');
+    // The refused-cancel branch must not remove the marker: the incident is still active.
+    const refused = close.slice(close.indexOf("isActive(check.status)"), close.indexOf('} else {'));
+    assert.doesNotMatch(refused, /takeMarkerOffFeed/);
+});
