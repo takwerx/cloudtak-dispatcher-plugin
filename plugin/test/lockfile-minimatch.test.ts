@@ -42,12 +42,38 @@ test('glob 10 (cannot run on minimatch 11) is not in the lockfile', () => {
     }
 });
 
-test('glob is held at 13.0.7 or newer (Platform alert, build-time package)', () => {
-    assert.equal(pkg.overrides?.glob, '^13.0.7');
-    for (const [path, p] of Object.entries<{ version: string }>(lock.packages)) {
-        if (path === 'node_modules/glob' || path.endsWith('/node_modules/glob')) {
-            assert.ok(major(p.version) > 13 || (major(p.version) === 13 && (minor(p.version) > 0 || patch(p.version) >= 7)),
-                `${path} is ${p.version}; needs 13.0.7 or newer`);
-        }
+// Dependabot alerts #30, #32, #33, #35 (ops #1728), all build-time packages in plugin/package-lock.json:
+//   glob 13.0.5 to 14.0.5 (fixed in 14.0.6), cross-spawn 7.0.0 to 7.0.x (fixed in 7.1.0),
+//   minimatch 11.0.0 to 11.0.7 (fixed in 11.0.8; GHSA-cf2h-pxjq-68xw and GHSA-c859-jr93-m5j4).
+const atLeast = (v: string, min: [number, number, number]) => {
+    const got = [major(v), minor(v), patch(v)];
+    for (let i = 0; i < 3; i++) {
+        if (got[i] !== min[i]) return got[i] > min[i];
+    }
+    return true;
+};
+const copiesOf = (name: string) => Object.entries<{ version: string }>(lock.packages)
+    .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
+
+test('glob is held at 14.0.6 or newer (alert 30, build-time package)', () => {
+    assert.equal(pkg.overrides?.glob, '^14.0.6');
+    const copies = copiesOf('glob');
+    assert.ok(copies.length > 0, 'no glob found in the lockfile; has the test lost its target?');
+    for (const [path, p] of copies) {
+        assert.ok(atLeast(p.version, [14, 0, 6]), `${path} is ${p.version}; needs 14.0.6 or newer`);
+    }
+});
+
+test('minimatch is 11.0.8 or newer (alerts 33 and 35, build-time package)', () => {
+    for (const [path, p] of copiesOf('minimatch')) {
+        assert.ok(atLeast(p.version, [11, 0, 8]), `${path} is ${p.version}; needs 11.0.8 or newer`);
+    }
+});
+
+test('cross-spawn is 7.1.0 or newer (alert 32, build-time package)', () => {
+    const copies = copiesOf('cross-spawn');
+    assert.ok(copies.length > 0, 'no cross-spawn found in the lockfile; has the test lost its target?');
+    for (const [path, p] of copies) {
+        assert.ok(atLeast(p.version, [7, 1, 0]), `${path} is ${p.version}; needs 7.1.0 or newer`);
     }
 });

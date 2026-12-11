@@ -96,6 +96,34 @@ test('nothing sent leaves an empty link empty; text that is not an id is refused
     refuses(() => m.nextCoreEventId(null, 'x'.repeat(65)), /not a Core Event id/);
 });
 
+// CloudTAK 14.13.0 can delete a closed Event after its retention days, and the saved id then points at
+// nothing (ops #1961). The browser that finds out sends the new id and names the id it found gone.
+test('a link CloudTAK lost is replaced when the browser names the saved id as the gone one', () => {
+    assert.equal(m.nextCoreEventId('dead-1', 'new-1', 'dead-1'), 'new-1');
+    assert.equal(m.nextCoreEventId('dead-1', '  new_2  ', ' dead-1 '), 'new_2');
+});
+
+test('a replace that does not name the saved id is not taken (a second dispatcher, or a guess)', () => {
+    // two dispatchers found it gone: the first save won, the second names the old id and keeps the saved one
+    assert.equal(m.nextCoreEventId('new-1', 'new-2', 'dead-1'), 'new-1');
+    // no replace named, or a different id named
+    assert.equal(m.nextCoreEventId('dead-1', 'new-1', undefined), 'dead-1');
+    assert.equal(m.nextCoreEventId('dead-1', 'new-1', ''), 'dead-1');
+    assert.equal(m.nextCoreEventId('dead-1', 'new-1', 'someone-elses'), 'dead-1');
+    // the replace flag alone sets nothing and clears nothing
+    assert.equal(m.nextCoreEventId('dead-1', '', 'dead-1'), 'dead-1');
+    assert.equal(m.nextCoreEventId('dead-1', undefined, 'dead-1'), 'dead-1');
+    assert.equal(m.nextCoreEventId('dead-1', 'dead-1', 'dead-1'), 'dead-1');
+    // a replace on an incident with no link is the normal first save
+    assert.equal(m.nextCoreEventId(null, 'new-1', 'dead-1'), 'new-1');
+});
+
+test('a replacement that is not an id is refused', () => {
+    refuses(() => m.nextCoreEventId('dead-1', '../../api/x', 'dead-1'), /not a Core Event id/);
+    refuses(() => m.nextCoreEventId('dead-1', 'a b', 'dead-1'), /not a Core Event id/);
+    refuses(() => m.nextCoreEventId('dead-1', 'x'.repeat(65), 'dead-1'), /not a Core Event id/);
+});
+
 // ── 3. Caps ─────────────────────────────────────────────────────────────────────
 
 test('a unit id over the cap is refused, one at the cap is kept', () => {
@@ -121,7 +149,8 @@ test('the event and incident routes cap their text fields and check the feed', (
         const text = readFileSync(new URL(`../../server/${f}`, import.meta.url), 'utf8');
         assert.ok(text.includes('q: Type.String({ maxLength: 200 })'), `${f}: the search text is capped`);
     }
-    assert.ok(src.includes('nextCoreEventId(cur.core_event_id, b.core_event_id)'), 'the patch route uses nextCoreEventId');
+    assert.ok(src.includes('nextCoreEventId(cur.core_event_id, b.core_event_id, b.replace_core_event_id)'), 'the patch route uses nextCoreEventId');
+    assert.ok(src.includes('replace_core_event_id: Type.Optional(Type.String({ maxLength: 200 }))'), 'the patch route takes the id that CloudTAK lost');
 });
 
 // ── 4. Local address sources ────────────────────────────────────────────────────

@@ -148,6 +148,16 @@
                                     >
                                         {{ detailIncident.location.coords.latitudeDeg.toFixed(6) }},
                                         {{ detailIncident.location.coords.longitudeDeg.toFixed(6) }}
+                                        <button
+                                            v-if='streetViewUrl(detailIncident.location.coords.latitudeDeg, detailIncident.location.coords.longitudeDeg)'
+                                            class='btn btn-link btn-sm p-0 ms-1 text-decoration-none'
+                                            style='font-size:12px'
+                                            data-test='street-view'
+                                            title='Open Google Street View for this location in its own window'
+                                            @click='openStreetView(detailIncident.location.coords.latitudeDeg, detailIncident.location.coords.longitudeDeg)'
+                                        >
+                                            Street View
+                                        </button>
                                     </div>
                                 </template>
                                 <div class='col-4 text-muted'>
@@ -678,6 +688,7 @@ import {
 } from '../lib/takcad-client.ts';
 import type { VehicleResponseMetadata } from '../lib/takcad-client.ts';
 import type { IncidentMetadata, IncidentRef, VehicleRef, PersonRef, IncidentTypeRef, PersonCallsign } from '../lib/takcad-types.ts';
+import { streetViewUrl, openStreetView } from '../lib/street-view.ts';
 import { isActive, formatAddress, formatTime, STATUS_CANCELLED } from '../lib/takcad-types.ts';
 import { responseVehicleUid, responseVehicleLabel } from '../lib/vehicle-response.ts';
 import type { MissionRef } from '../lib/takcad-client.ts';

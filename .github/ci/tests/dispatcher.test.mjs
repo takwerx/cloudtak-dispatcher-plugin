@@ -602,6 +602,107 @@ test('limit on: a user outside the listed groups is refused on every TAK-CAD rou
     }
 })
 
+// --- CloudTAK deleted the Core Event (retention, CloudTAK 14.13.0; ops #1961) ----------------------
+// std() keeps the server's message, not the status code: CloudTAK answers "Item Not Found" (404).
+
+const gone = id => (url, opts) => { if (url === `/api/core/event/${id}` && opts.method === 'PATCH') throw new Error('Item Not Found'); return respond(url, opts) }
+const savedWith = uid => writes().filter(c => c.url === `/api/dispatcher/incidents/${uid}`)
+
+test('broadcast: a reopened incident whose Core Event was deleted gets a new one, and its id is saved', async () => {
+    globalThis.__respond = gone('core-dead')
+    await fd.showIncident(mapStore(), incident({ uid: 'r-1', coreEventId: 'core-dead' }))
+    const created = writes().filter(c => c.method === 'POST' && c.url === '/api/core/event')
+    assert.equal(created.length, 1, 'one new Core Event')
+    assert.deepEqual(created[0].body.channels, [7], 'shared with the channel, as on the first send')
+    assert.equal(created[0].body.editable, true)
+    assert.equal(created[0].body.name, '26-001 Structure Fire')
+    assert.deepEqual(savedWith('r-1').map(c => c.body), [{ core_event_id: 'core-1', replace_core_event_id: 'core-dead' }],
+        'the new id is saved and the id CloudTAK lost is named')
+    assert.equal(writes().filter(c => c.method === 'PATCH' && c.url === '/api/core/event/core-dead').length, 1, 'the old one was tried once')
+})
+
+test('broadcast: the next update, before the board shows the new id, goes to the new Core Event', async () => {
+    globalThis.__respond = gone('core-dead-2')
+    await fd.showIncident(mapStore(), incident({ uid: 'r-2', coreEventId: 'core-dead-2' }))
+    globalThis.__calls = []
+    await fd.showIncident(mapStore(), incident({ uid: 'r-2', coreEventId: 'core-dead-2', name: 'Structure Fire (2nd alarm)' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`), ['PATCH /api/core/event/core-1'], 'no second create, no second try of the dead id')
+    // and when the board has caught up it names the new id
+    globalThis.__calls = []
+    await fd.showIncident(mapStore(), incident({ uid: 'r-2', coreEventId: 'core-1' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`), ['PATCH /api/core/event/core-1'])
+})
+
+test('broadcast: closing an incident whose Core Event was deleted makes a new, CLOSED one', async () => {
+    globalThis.__respond = gone('core-dead-3')
+    await fd.closeIncidentInField(mapStore(), incident({ uid: 'r-3', coreEventId: 'core-dead-3', closedAt: new Date().toISOString() }))
+    const post = writes().find(c => c.method === 'POST' && c.url === '/api/core/event')
+    assert.ok(post, 'a new Core Event is made')
+    assert.match(post.body.name, /^CLOSED /)
+    assert.ok(post.body.ended, 'it carries the end time')
+})
+
+test('broadcast: the older CloudTAK wording "Status Code: 404" also counts as gone', async () => {
+    globalThis.__respond = (url, opts) => { if (url === '/api/core/event/core-dead-4' && opts.method === 'PATCH') throw new Error('Status Code: 404: Unexpected token'); return respond(url, opts) }
+    await fd.showIncident(mapStore(), incident({ uid: 'r-4', coreEventId: 'core-dead-4' }))
+    assert.equal(writes().filter(c => c.method === 'POST' && c.url === '/api/core/event').length, 1)
+})
+
+test('broadcast: any other error on update is not turned into a new Core Event', async () => {
+    for (const message of ['Only the Event creator can modify sharing', 'Failed to fetch', 'Status Code: 500: boom', '401']) {
+        globalThis.__calls = []
+        globalThis.__respond = (url, opts) => { if (url === '/api/core/event/core-live' && opts.method === 'PATCH') throw new Error(message); return respond(url, opts) }
+        await assert.rejects(fd.showIncident(mapStore(), incident({ uid: 'r-5', coreEventId: 'core-live' })), new RegExp(message.slice(0, 12)))
+        assert.equal(writes().filter(c => c.method === 'POST').length, 0, `${message}: nothing created`)
+    }
+})
+
+test('broadcast: a Core Event that exists is updated as before (no create, no replace)', async () => {
+    await fd.showIncident(mapStore(), incident({ uid: 'r-6', coreEventId: 'core-live' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`), ['PATCH /api/core/event/core-live'])
+})
+
+test('broadcast: two dispatchers find it gone; the second keeps the first one\'s Core Event and ends its own', async () => {
+    // the server keeps the id that was saved first and returns it
+    globalThis.__respond = (url, opts) => {
+        if (url === '/api/core/event/core-dead-7' && opts.method === 'PATCH') throw new Error('Item Not Found')
+        if (url === '/api/dispatcher/incidents/r-7') return { incident: { core_event_id: 'core-first' } }
+        return respond(url, opts)
+    }
+    await fd.showIncident(mapStore(), incident({ uid: 'r-7', coreEventId: 'core-dead-7' }))
+    const ended = writes().find(c => c.method === 'PATCH' && c.url === '/api/core/event/core-1')
+    assert.ok(ended && Date.parse(ended.body.ended) < Date.now() + 5 * MINUTE, 'the Core Event just made is ended')
+    const update = writes().find(c => c.method === 'PATCH' && c.url === '/api/core/event/core-first')
+    assert.equal(update.body.name, '26-001 Structure Fire', 'the update goes to the saved one')
+    assert.ok(!('channels' in update.body) && !('editable' in update.body))
+    globalThis.__calls = []
+    globalThis.__respond = respond
+    await fd.showIncident(mapStore(), incident({ uid: 'r-7', coreEventId: 'core-dead-7' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`), ['PATCH /api/core/event/core-first'])
+})
+
+test('broadcast: a server that keeps the old id does not end the new Core Event', async () => {
+    globalThis.__respond = (url, opts) => {
+        if (url === '/api/core/event/core-dead-8' && opts.method === 'PATCH') throw new Error('Item Not Found')
+        if (url === '/api/dispatcher/incidents/r-8') return { incident: { core_event_id: 'core-dead-8' } }
+        return respond(url, opts)
+    }
+    await fd.showIncident(mapStore(), incident({ uid: 'r-8', coreEventId: 'core-dead-8' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`).filter(x => x.startsWith('PATCH /api/core')), ['PATCH /api/core/event/core-dead-8'],
+        'only the failed try of the old id; the new Core Event is left alone')
+    globalThis.__calls = []
+    await fd.showIncident(mapStore(), incident({ uid: 'r-8', coreEventId: 'core-dead-8' }))
+    assert.deepEqual(writes().map(c => `${c.method} ${c.url}`).filter(x => !x.includes('/api/dispatcher/')), ['PATCH /api/core/event/core-1'],
+        'this page keeps using the new Core Event')
+})
+
+test('withdraw: a Core Event CloudTAK already deleted is nothing left to take off, not an error', async () => {
+    globalThis.__respond = gone('core-dead-9')
+    await fd.withdrawIncident(mapStore(), incident({ coreEventId: 'core-dead-9' }))
+    globalThis.__respond = (url, opts) => { if (opts.method === 'PATCH') throw new Error('Failed to fetch'); return respond(url, opts) }
+    await assert.rejects(fd.withdrawIncident(mapStore(), incident({ coreEventId: 'core-live-9' })), /Failed to fetch/)
+})
+
 test('limit on: a member of a listed group (any case) and a system admin use the routes as before', async () => {
     const routes = await loadRoutes()
     globalThis.__limit = ['Fire Dispatch']

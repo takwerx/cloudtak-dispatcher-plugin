@@ -1,6 +1,6 @@
 {
     "name": "cloudtak-plugin-dispatcher",
-    "version": "1.8.4",
+    "version": "1.8.5",
     "type": "module",
     "description": "CloudTAK Dispatcher plugin — Events, incidents, responders, after-action reports",
     "scripts": {
@@ -10,18 +10,18 @@
     "devDependencies": {
         "@eslint/js":                        "^10.0.1",
         "@tak-ps/node-cot":                  "^12.3.0",
-        "@tabler/icons-vue":                 "^3.53.0",
+        "@tabler/icons-vue":                 "^3.55.0",
         "@typescript-eslint/eslint-plugin":  "^8.74.0",
         "@typescript-eslint/parser":         "^8.52.0",
         "@vueuse/core":                      "^14.1.0",
         "eslint":                            "^10.16.0",
-        "globals":                           "^17.14.0",
+        "globals":                           "^17.15.0",
         "typescript":                        "^6.0.2",
-        "vue":                               "^3.5.46",
+        "vue":                               "^3.5.47",
         "vue-tsc":                           "^3.3.14"
     },
     "overrides": {
         "minimatch": "^11.0.1",
-        "glob": "^13.0.7"
+        "glob": "^14.0.6"
     }
 }

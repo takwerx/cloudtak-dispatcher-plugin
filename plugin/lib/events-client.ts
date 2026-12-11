@@ -123,7 +123,7 @@ export interface CreateIncidentBody {
 // to the notes the incident has now (`notes` replaces the whole list and is only for an older server).
 export type IncidentPatch = Partial<Pick<DispatcherIncident,
     'type' | 'address' | 'lat' | 'lon' | 'dispatcher' | 'details' | 'status' | 'notes'>>
-    & { report_number?: string; core_event_id?: string; disposition?: string; disposition_note?: string; reopen_reason?: string; note_add?: string };
+    & { report_number?: string; core_event_id?: string; replace_core_event_id?: string; disposition?: string; disposition_note?: string; reopen_reason?: string; note_add?: string };
 
 // For addCaller / updateCaller. updateCaller: undefined = leave as is, '' = clear.
 // time: ISO date of the call (default now). primary: true makes this caller the primary.
