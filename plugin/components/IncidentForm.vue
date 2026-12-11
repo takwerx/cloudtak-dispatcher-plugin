@@ -1036,8 +1036,9 @@ async function submitTakCad(address: string) {
             });
         } catch (e) { console.warn('[dispatcher] marker drop failed', e); }
 
-        // DataSync log
-        if (feedCad) {
+        // DataSync log and chat: once, when the incident is made. An edit that wrote them again put a
+        // second CALL FOR SERVICE line in the log, which made the next incident number skip (ops #2104).
+        if (feedCad && !props.uid) {
             const cadAddress = [form.streetName, form.city].filter(Boolean).join(', ');
             try {
                 await postMissionCallLog(feedCad.name, {

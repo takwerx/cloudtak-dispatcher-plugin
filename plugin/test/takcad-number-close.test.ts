@@ -66,3 +66,13 @@ test('closing or deleting a TAK-CAD incident takes its marker off the feed', () 
     const refused = close.slice(close.indexOf("isActive(check.status)"), close.indexOf('} else {'));
     assert.doesNotMatch(refused, /takeMarkerOffFeed/);
 });
+
+test('the feed log line and chat message are written when an incident is made, not on every edit', () => {
+    const src = readFileSync(new URL('../components/IncidentForm.vue', import.meta.url), 'utf8');
+    const body = src.slice(src.indexOf('async function submitTakCad'));
+    const log = body.indexOf('postMissionCallLog(feedCad.name');
+    assert.ok(log > 0);
+    const guard = body.lastIndexOf('if (feedCad', log);
+    assert.match(body.slice(guard, log), /if \(feedCad && !props\.uid\) \{/);
+    assert.ok(body.indexOf('postFeedChat(mapStore, feedCad') > log, 'the chat is inside the same guarded block');
+});
