@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.6
+
+A fix for TAK-CAD mode with a feed.
+
+- **TAK-CAD with a feed: editing an incident keeps its incident number and its Start time on the marker.**
+  Before, **Save Changes** sent the marker without its number (the callsign lost it), and the Start time moved
+  to the time of the edit. Now the marker keeps both.
+- **TAK-CAD with a feed: Close and Delete take the marker off the feed on TAK Server.** Before, the marker stayed.
+- **Saving an edit no longer adds a new "NEW INCIDENT" chat message or a second log line.**
+  Before, each edit made the next incident number skip.
+- Reload the page after the update: a page opened before the update still uses the old way until it is reloaded.
+- Dispatcher without TAK-CAD, TAK-CAD with no feed, and the TAK-CAD alpha work as before.
+
 ## 1.8.5
 
 Support for the TAK-CAD beta, a Street View button, and a fix for reopened incidents.
