@@ -689,7 +689,8 @@ import {
 import type { VehicleResponseMetadata } from '../lib/takcad-client.ts';
 import type { IncidentMetadata, IncidentRef, VehicleRef, PersonRef, IncidentTypeRef, PersonCallsign } from '../lib/takcad-types.ts';
 import { streetViewUrl, openStreetView } from '../lib/street-view.ts';
-import { isActive, formatAddress, formatTime, STATUS_CANCELLED } from '../lib/takcad-types.ts';
+import { isActive, formatAddress, formatTime } from '../lib/takcad-types.ts';
+import { closedIncidentBody } from '../lib/takcad-close.ts';
 import { responseVehicleUid, responseVehicleLabel } from '../lib/vehicle-response.ts';
 import type { MissionRef } from '../lib/takcad-client.ts';
 import type { DispatcherIncident } from '../lib/events-client.ts';
@@ -817,7 +818,8 @@ async function closeIncident() {
     if (!detailIncident.value) return;
     saving.value = true; detailError.value = '';
     try {
-        const updated = { ...detailIncident.value, status: STATUS_CANCELLED };
+        // The server keeps the completion time only when the client sends it (ops #2234).
+        const updated = closedIncidentBody(detailIncident.value);
         await updateIncident(updated);
         const check = await getIncident(detailIncident.value.uid);
         if (isActive(check.status)) {
