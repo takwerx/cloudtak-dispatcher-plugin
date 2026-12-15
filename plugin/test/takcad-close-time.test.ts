@@ -37,8 +37,9 @@ test('the time has the same form as incidentTime (ISO, UTC)', () => {
 test('every other field of the incident goes back as the server sent it', () => {
     const inc = read({ tasking: true, lastUpdateTime: '2026-12-14T18:00:00.000Z', details: 'smoke', notes: [{ uid: 'n1' } as never] });
     const body = closedIncidentBody(inc, noon);
-    const { status: _s, incidentCompletionTime: _t, ...rest } = body;
-    const { status: _s2, incidentCompletionTime: _t2, ...restBefore } = inc;
+    const rest: Record<string, unknown> = { ...body };
+    const restBefore: Record<string, unknown> = { ...inc };
+    for (const k of ['status', 'incidentCompletionTime']) { delete rest[k]; delete restBefore[k]; }
     assert.deepEqual(rest, restBefore);
 });
 
