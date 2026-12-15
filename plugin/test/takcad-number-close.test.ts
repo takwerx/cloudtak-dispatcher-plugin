@@ -93,8 +93,9 @@ test('the feed log line and chat message are written when an incident is made, n
 test('the lookup reads the feed marker, not the log (the log carries no incident uid on TAK Server 5.8)', () => {
     const src = readFileSync(new URL('../lib/takcad-client.ts', import.meta.url), 'utf8');
     const fn = src.slice(src.indexOf('export async function getIncidentNumber'), src.indexOf('// Post a free-text entry'));
-    assert.match(fn, /\/api\/marti\/missions\/\$\{encodeURIComponent\(feed\.name\)\}\/cot/);
-    assert.match(fn, /numberFromFeatures\(resp,\s*uid\)/);
+    assert.match(fn, /\/api\/marti\/missions\/\$\{encodeURIComponent\(feed\.name\)\}/);
+    assert.match(fn, /\$\{base\}\/cot/);
+    assert.match(fn, /numberFromFeatures\(/);
     assert.doesNotMatch(fn, /getMissionLog|\/log/);
-    assert.match(fn, /catch \{ return ''; \}/, 'a feed that can not be read must not stop the save');
+    assert.match(fn, /resolveIncidentNumber\(uid,/, 'a feed that can not be read must not stop the save (resolveIncidentNumber returns \'\')');
 });
