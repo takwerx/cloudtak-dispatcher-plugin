@@ -696,6 +696,8 @@ import type { DispatcherIncident } from '../lib/events-client.ts';
 import { dispatcherStore } from '../lib/dispatcher-store.ts';
 import { acquireIncidentPoll, restartIncidentPoll } from '../lib/incident-poll.ts';
 import { applyIncident } from '../lib/incident-actions.ts';
+import { removeIncidentMarker } from '../lib/map-marker.ts';
+import { useMapStore } from '../../../src/stores/map.ts';
 import { undockIncident, closeAllUndocked, restoreUndocked } from '../lib/undock-panes.ts';
 import { incidentQueue } from '../lib/unit-status.ts';
 import type { IncidentQueue } from '../lib/unit-status.ts';
@@ -726,6 +728,7 @@ const LIST_TABS = [
     { key: 'cancelled', label: 'Cancelled' },
 ] as const;
 
+const mapStore       = useMapStore();
 const view           = ref<ViewName>('list');
 const listTab        = ref<ListTab>('active');
 const incidents      = ref<IncidentMetadata[]>([]);
@@ -803,6 +806,13 @@ async function onFormSaved(uid: string) {
     await loadList();
 }
 
+// A closed or deleted TAK-CAD incident must not stay on the feed and on field devices (ops #2104).
+// Best-effort, like the marker drop in the form: the incident is already closed on the server.
+async function takeMarkerOffFeed(uid: string) {
+    try { await removeIncidentMarker(mapStore, { uid }); }
+    catch (e) { console.warn('[dispatcher] marker remove failed', e); }
+}
+
 async function closeIncident() {
     if (!detailIncident.value) return;
     saving.value = true; detailError.value = '';
@@ -814,6 +824,7 @@ async function closeIncident() {
             detailError.value = 'The TAK-CAD server accepted the update but didn\'t change the status — cancelling incidents isn\'t supported by this server build.';
         } else {
             detailIncident.value = check;
+            await takeMarkerOffFeed(check.uid);
             await loadList();
         }
     } catch (e) {
@@ -828,7 +839,9 @@ async function confirmDelete() {
     if (!confirm(`Delete incident "${detailIncident.value.incidentName}"?`)) return;
     saving.value = true; detailError.value = '';
     try {
-        await deleteIncident(detailIncident.value.uid);
+        const gone = detailIncident.value.uid;
+        await deleteIncident(gone);
+        await takeMarkerOffFeed(gone);
         view.value = 'list';
         detailIncident.value = null;
         await loadList();
