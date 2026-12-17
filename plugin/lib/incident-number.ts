@@ -7,6 +7,10 @@
  * (same uid as the incident). The feed's log line carries no uid: TAK Server 5.8 stores no `entryUid` for it
  * (box test, ops #2104), so the log can't be used to find an incident's number.
  *
+ * An incident edited on 1.8.5 has lost the number on its marker (the callsign is just the type), so the marker
+ * can't give it back. The feed's change history still holds every earlier version of the marker, each with its
+ * callsign and uid (`changes?squashed=false`, box test on TAK Server 5.8, ops #2121): the number is on the oldest.
+ *
  * Plain functions only (no CloudTAK import), so a test can run them with `node --test`.
  */
 
@@ -37,4 +41,47 @@ export function numberFromFeatures(collection: { features?: readonly (FeatureRef
 /** The marker callsign: number, then name. No stray space when there is no number. */
 export function markerCallsign(number: string, name: string): string {
     return `${number ?? ''} ${name ?? ''}`.trim();
+}
+
+interface ChangeRef {
+    type?: unknown;
+    contentUid?: unknown;
+    timestamp?: unknown;
+    details?: { callsign?: unknown } | null;
+}
+
+/**
+ * The number on the oldest marker this incident ever had in a feed's change history (CloudTAK
+ * `missions/NAME/changes?squashed=false`, a list in `data`), or ''. Used when the marker on the feed now has
+ * no number: an edit on 1.8.5 sent the marker again with a callsign of the type alone (ops #2121).
+ */
+export function numberFromChanges(resp: { data?: readonly (ChangeRef | null)[] } | null | undefined, uid: string): string {
+    if (!uid || !Array.isArray(resp?.data)) return '';
+    let found = '';
+    let foundAt = Infinity;
+    for (const c of resp.data) {
+        if (!c || c.type !== 'ADD_CONTENT' || c.contentUid !== uid) continue;
+        const number = numberFromCallsign(c.details?.callsign);
+        if (!number) continue;
+        const at = typeof c.timestamp === 'string' ? Date.parse(c.timestamp) : NaN;
+        const when = Number.isNaN(at) ? Infinity : at;
+        if (!found || when < foundAt) { found = number; foundAt = when; }
+    }
+    return found;
+}
+
+/**
+ * The incident's number for an edit: from its marker on the feed; when the marker has none, from the feed's
+ * change history. A reader that fails counts as 'no number' and never stops the save.
+ */
+export async function resolveIncidentNumber(
+    uid: string,
+    read: { marker: () => Promise<string>; history: () => Promise<string> },
+): Promise<string> {
+    if (!uid) return '';
+    try {
+        const fromMarker = await read.marker();
+        if (fromMarker) return fromMarker;
+    } catch { /* fall through to the history */ }
+    try { return await read.history(); } catch { return ''; }
 }
