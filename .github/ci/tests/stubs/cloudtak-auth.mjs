@@ -48,6 +48,12 @@ export default class Auth {
         return await Auth._connectionAccess(connectionid)
     }
 
+    // CloudTAK's Auth.security (users only; from 14.10). Since 14.21.1 a route must declare it (ops #2663).
+    // A test sets globalThis.__authHasSecurity = false to stand for a CloudTAK that has no such method.
+    static get security() {
+        return globalThis.__authHasSecurity === false ? undefined : (_opts = {}) => [{ bearerAuth: [] }]
+    }
+
     // Default is the older shape; a test switches with globalThis.__isConnectionShape = 'old' | 'new'.
     static get is_connection() {
         return globalThis.__isConnectionShape === 'new' ? Auth.isConnectionNew : Auth.isConnectionOld

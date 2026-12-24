@@ -292,12 +292,23 @@ async function takServerApi(config: ConfigStateless, req: any): Promise<TAKAPI> 
     return await TAKAPI.init(new URL(String(config.server.api)), new APIAuthCertificate(auth.cert, auth.key));
 }
 
+// CloudTAK 14.21.1 dropped the default `security` (bearer sign-in) that every route used to get (ops #2663). Since then
+// a route that declares none is refused when the API starts ("must declare security"), CloudTAK's API restarts in a
+// loop, and the sign-in the route reads back (Auth.as_user, Auth.is_auth) is only there for a route that declares it.
+// Auth.security() (users only) exists from 14.10; older CloudTAK has no such method and gives every route the default
+// itself, so nothing is declared there. Spread into each route's options.
+function routeSecurity(): { security?: Array<Record<string, Array<string>>> } {
+    const auth: any = Auth;
+    return typeof auth.security === 'function' ? { security: auth.security({}) } : {};
+}
+
 export default async function router(schema: Schema, config: ConfigStateless) {
     // Forward geocode — CloudTAK's CSP (connect-src 'self') blocks the browser from
     // calling nominatim.openstreetmap.org directly, so proxy it through the API host.
     await schema.get('/takcad/geocode', {
         name: 'TAK-CAD Geocode',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy an address geocode lookup to Nominatim (OpenStreetMap)',
         query: Type.Object({
             q: Type.String({ maxLength: 200 }),
@@ -329,6 +340,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     await schema.get('/takcad/geocode/reverse', {
         name: 'TAK-CAD Reverse Geocode',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy a reverse geocode (lat/lon → address) to Nominatim (OpenStreetMap)',
         query: Type.Object({
             lat: Type.Number(),
@@ -366,6 +378,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     await schema.get('/marti/plugins/takcad/submit', {
         name: 'TAK-CAD GET',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy a TAK-CAD read (fn) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),
@@ -400,6 +413,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     await schema.post('/marti/plugins/takcad/submit', {
         name: 'TAK-CAD POST (update)',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy a TAK-CAD update (fn + uid) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),
@@ -434,6 +448,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     await schema.put('/marti/plugins/takcad/submit/result', {
         name: 'TAK-CAD PUT',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy a TAK-CAD insert (fn) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),
@@ -463,6 +478,7 @@ export default async function router(schema: Schema, config: ConfigStateless) {
     await schema.delete('/marti/plugins/takcad/submit', {
         name: 'TAK-CAD DELETE',
         group: 'TAKCAD',
+        ...routeSecurity(),
         description: 'Proxy a TAK-CAD delete (fn + uid) to TAK Server using client-cert auth',
         query: Type.Object({
             fn: Type.String(),

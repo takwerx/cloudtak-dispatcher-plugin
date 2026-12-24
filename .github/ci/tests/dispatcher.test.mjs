@@ -305,6 +305,7 @@ beforeEach(() => {
     globalThis.__limit = undefined
     globalThis.__isConnectionShape = undefined   // CloudTAK's older Auth.is_connection unless a test says 'new' (ops #2663)
     globalThis.__isConnectionCalls = []
+    globalThis.__authHasSecurity = true
     globalThis.__groupsByCert = {}
     globalThis.__connections = {
         5: { id: 5, agency: 100, auth: { cert: 'CERT-AGENCY-100', key: 'KEY-100' } },
@@ -420,6 +421,42 @@ test('server routes call Auth.is_connection only through the shape-picking helpe
     const takcad = readFileSync(new URL('plugin-takcad.ts', dir), 'utf8')
     assert.match(takcad, /auth\.is_connection\.length >= 4/, 'the helper picks the call by the declared length')
 })
+
+// ops #2663: CloudTAK 14.21.1 removed the default `security` every route used to get. @openaddresses/batch-schema then
+// refuses, at API start, a route that declares none ("GET /x must declare security when securityHandlers are set"),
+// and the CloudTAK API restarts in a loop (seen on a real box with CloudTAK 14.21.2). The strict stand-in below does
+// the same refusal. The three route files are each loaded against a CloudTAK that has Auth.security (14.10 and later)
+// and one that has none (older: it gives every route the default itself, so nothing may be declared there).
+const ROUTE_FILES = ['plugin-dispatcher', 'plugin-addressing', 'plugin-takcad']
+const registerAll = async (file, { strict }) => {
+    const mod = await import(`../../../server/${file}.ts`)
+    const seen = []
+    const schema = {}
+    for (const m of ['get', 'post', 'put', 'patch', 'delete']) {
+        schema[m] = async (path, opts) => {
+            if (strict && !opts.security) throw new Error(`${m.toUpperCase()} ${path} must declare security when securityHandlers are set - use [] for a public route`)
+            seen.push({ route: `${m.toUpperCase()} ${path}`, security: opts.security })
+        }
+    }
+    await mod.default(schema, { server: { api: 'https://tak.example:8443' }, pg: { execute: async () => [] }, models: {} })
+    return seen
+}
+
+for (const file of ROUTE_FILES) {
+    test(`${file}: every route declares security on CloudTAK 14.21.1+ (it refuses a route that has none)`, async () => {
+        globalThis.__authHasSecurity = true
+        const seen = await registerAll(file, { strict: true })
+        assert.ok(seen.length >= 6, `${file} registered its routes (${seen.length})`)
+        for (const r of seen) assert.deepEqual(r.security, [{ bearerAuth: [] }], `${r.route} declares the users-only security`)
+    })
+
+    test(`${file}: on a CloudTAK with no Auth.security, no route declares one (the old default applies)`, async () => {
+        globalThis.__authHasSecurity = false
+        const seen = await registerAll(file, { strict: false })
+        assert.ok(seen.length >= 6, `${file} registered its routes (${seen.length})`)
+        for (const r of seen) assert.equal(r.security, undefined, `${r.route} declares nothing`)
+    })
+}
 
 test('TAK-CAD: with no connection given, every route still uses the caller\'s own certificate (the way the plugin calls them)', async () => {
     const routes = await loadRoutes()
