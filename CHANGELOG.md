@@ -2,8 +2,15 @@
 
 ## 1.8.7
 
-A fix for closing incidents in TAK-CAD mode.
+A fix for closing incidents in TAK-CAD mode, and a fix for installing on CloudTAK 14.21.1 and newer.
 
+- **Installs on CloudTAK 14.21.1 and newer.** CloudTAK 14.21.1 changed how the plugin must check which connection a
+  user may use, so the CloudTAK build stopped when it built Dispatcher. Now Dispatcher works with both the new and the
+  older CloudTAK (14.2 to 14.21.0). The TAK-CAD connection check allows the same people as before.
+- **Starts on CloudTAK 14.21.1 and newer.** CloudTAK 14.21.1 also stopped giving every route a sign-in check by default.
+  A route without its own check made CloudTAK's API refuse to start (it restarted again and again) once Dispatcher was
+  installed. Every Dispatcher route now declares the same sign-in check CloudTAK gave it before: signed-in users only.
+  On older CloudTAK nothing changes.
 - **TAK-CAD: Close now saves the completion time.** Before, a closed incident kept an empty completion time on
   TAK Server, because the TAK-CAD server stores the time only when Dispatcher sends it. Now **Close** sends the
   time of the close. Editing an incident and then closing it, and reopening a closed incident, work as before.
