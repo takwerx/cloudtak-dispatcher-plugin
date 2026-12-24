@@ -262,6 +262,17 @@ function nominatimToSuggestion(f: NominatimFeature) {
     };
 }
 
+// CloudTAK changed Auth.is_connection in 14.21.1 (ops #2663). Up to 14.21.0 it is
+// (config, req, opts, connectionid): 4 parameters. From 14.21.1 it is (config, req, connectionid, bind = {}):
+// the default makes its length 3. One call cannot type-check on both (tsc stopped the CloudTAK build on
+// 14.21.1+), so this picks the call by the function's own length and goes through `any`. The access rule is the
+// same on both: a system admin, or an agency admin of that connection's agency.
+async function isConnection(config: ConfigStateless, req: any, connectionid: number): Promise<any> {
+    const auth: any = Auth;
+    if (auth.is_connection.length >= 4) return await auth.is_connection(config, req, {}, connectionid);
+    return await auth.is_connection(config, req, connectionid);
+}
+
 // The TAK Server client every proxy route below uses. Without ?connection= it acts as the
 // caller's own profile certificate. With ?connection= it acts as that connection's certificate,
 // so the caller must be allowed to use that connection: Auth.is_connection (the same check
@@ -270,7 +281,7 @@ function nominatimToSuggestion(f: NominatimFeature) {
 // never straight from config.models.Connection (the proof test in dispatcher.test.mjs checks it).
 async function takServerApi(config: ConfigStateless, req: any): Promise<TAKAPI> {
     if (req.query.connection) {
-        const { connection } = await Auth.is_connection(config, req, {}, Number(req.query.connection));
+        const { connection } = await isConnection(config, req, Number(req.query.connection));
         return await TAKAPI.init(new URL(String(config.server.api)), new APIAuthCertificate(connection.auth.cert, connection.auth.key));
     }
 
