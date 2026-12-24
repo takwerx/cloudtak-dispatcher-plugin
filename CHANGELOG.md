@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.7
+
+A fix for closing incidents in TAK-CAD mode.
+
+- **TAK-CAD: Close now saves the completion time.** Before, a closed incident kept an empty completion time on
+  TAK Server, because the TAK-CAD server stores the time only when Dispatcher sends it. Now **Close** sends the
+  time of the close. Editing an incident and then closing it, and reopening a closed incident, work as before.
+- Reload the page after the update: a page opened before the update still closes the old way until it is reloaded.
+- Dispatcher without TAK-CAD, TAK-CAD with no feed, and the TAK-CAD alpha work as before.
+
 ## 1.8.6
 
 A fix for TAK-CAD mode with a feed.
