@@ -303,6 +303,9 @@ beforeEach(() => {
     globalThis[Symbol.for('dispatcher.osm-allowance')] = undefined   // the public geocoder allowance starts full (ops #1599)
     globalThis.__tak = { clients: [], requests: [] }
     globalThis.__limit = undefined
+    globalThis.__isConnectionShape = undefined   // CloudTAK's older Auth.is_connection unless a test says 'new' (ops #2663)
+    globalThis.__isConnectionCalls = []
+    globalThis.__authHasSecurity = true
     globalThis.__groupsByCert = {}
     globalThis.__connections = {
         5: { id: 5, agency: 100, auth: { cert: 'CERT-AGENCY-100', key: 'KEY-100' } },
@@ -326,7 +329,20 @@ test('TAK-CAD: all four proxy routes are registered', async () => {
     for (const r of ROUTES) assert.equal(typeof routes[r], 'function', `${r} is registered`)
 })
 
-test('TAK-CAD: a user who does not administer the connection\'s agency is refused on every route, and nothing reaches TAK Server', async () => {
+// CloudTAK 14.21.1 changed Auth.is_connection from (config, req, opts, connectionid) to
+// (config, req, connectionid, bind = {}) (ops #2663: tsc stopped the CloudTAK build with TS2345). The route must work
+// on both, so each connection test below runs once per shape; the stand-in keeps the real function lengths (4 and 3).
+const SHAPES = ['old', 'new']
+const perShape = (name, fn) => {
+    for (const shape of SHAPES) {
+        test(`${name} [CloudTAK ${shape} Auth.is_connection]`, async () => {
+            globalThis.__isConnectionShape = shape
+            await fn(shape)
+        })
+    }
+}
+
+perShape('TAK-CAD: a user who does not administer the connection\'s agency is refused on every route, and nothing reaches TAK Server', async () => {
     const routes = await loadRoutes()
     for (const who of ['plain@x', 'agency100@x']) {
         signIn(who)
@@ -344,7 +360,7 @@ test('TAK-CAD: a user who does not administer the connection\'s agency is refuse
     }
 })
 
-test('TAK-CAD: an agency admin and a system admin can use the connections they administer, with that connection\'s certificate', async () => {
+perShape('TAK-CAD: an agency admin and a system admin can use the connections they administer, with that connection\'s certificate', async () => {
     const routes = await loadRoutes()
     for (const r of ROUTES) {
         signIn('agency100@x')
@@ -362,6 +378,85 @@ test('TAK-CAD: an agency admin and a system admin can use the connections they a
         }
     }
 })
+
+// Proof for ops #2663: the call arrives in the shape the installed CloudTAK expects. On the base branch the route
+// always sends (config, req, {}, id): the [new] leg gets {} where it expects the id and fails, as tsc did at build time.
+perShape('TAK-CAD: the connection check is called the way the installed CloudTAK declares it', async (shape) => {
+    const routes = await loadRoutes()
+    signIn('sys@x')
+    for (const r of ROUTES) {
+        globalThis.__isConnectionCalls = []
+        globalThis.__tak = { clients: [], requests: [] }
+        const out = await callRoute(routes[r], queryFor(r, { connection: 5 }))
+        assert.equal(out.status, 200, `${r} on a ${shape} CloudTAK`)
+        assert.equal(globalThis.__isConnectionCalls.length, 1, `${r}: one connection check`)
+        const call = globalThis.__isConnectionCalls[0]
+        assert.equal(call.shape, shape, `${r}: the call matches the ${shape} signature`)
+        assert.equal(call.connectionid, 5, `${r}: the connection id is the number from ?connection=`)
+        if (shape === 'old') assert.deepEqual(call.opts, {}, `${r}: old CloudTAK gets an empty opts object`)
+    }
+    // And with no ?connection= nothing is checked against a connection at all.
+    globalThis.__isConnectionCalls = []
+    await callRoute(routes[ROUTES[0]], queryFor(ROUTES[0]))
+    assert.deepEqual(globalThis.__isConnectionCalls, [], 'no connection check without ?connection=')
+})
+
+perShape('TAK-CAD: an unknown connection is still Item Not Found', async () => {
+    const routes = await loadRoutes()
+    signIn('sys@x')
+    const out = await callRoute(routes[ROUTES[0]], queryFor(ROUTES[0], { connection: 99 }))
+    assert.equal(out.status, 404)
+})
+
+// The one call that must stay behind the helper: any other Auth.is_connection( in server/ would put back the build
+// error on CloudTAK 14.21.1+ (the plugin's own tsc check cannot run without a CloudTAK checkout).
+test('server routes call Auth.is_connection only through the shape-picking helper (ops #2663)', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs')
+    const dir = new URL('../../../server/', import.meta.url)
+    for (const f of readdirSync(dir).filter(n => n.endsWith('.ts'))) {
+        const src = readFileSync(new URL(f, dir), 'utf8')
+        const direct = src.split('\n').filter(l => /\bAuth\.is_connection\s*\(/.test(l) && !/^\s*\/\//.test(l))
+        assert.deepEqual(direct, [], `${f}: no direct Auth.is_connection( call`)
+    }
+    const takcad = readFileSync(new URL('plugin-takcad.ts', dir), 'utf8')
+    assert.match(takcad, /auth\.is_connection\.length >= 4/, 'the helper picks the call by the declared length')
+})
+
+// ops #2663: CloudTAK 14.21.1 removed the default `security` every route used to get. @openaddresses/batch-schema then
+// refuses, at API start, a route that declares none ("GET /x must declare security when securityHandlers are set"),
+// and the CloudTAK API restarts in a loop (seen on a real box with CloudTAK 14.21.2). The strict stand-in below does
+// the same refusal. The three route files are each loaded against a CloudTAK that has Auth.security (14.10 and later)
+// and one that has none (older: it gives every route the default itself, so nothing may be declared there).
+const ROUTE_FILES = ['plugin-dispatcher', 'plugin-addressing', 'plugin-takcad']
+const registerAll = async (file, { strict }) => {
+    const mod = await import(`../../../server/${file}.ts`)
+    const seen = []
+    const schema = {}
+    for (const m of ['get', 'post', 'put', 'patch', 'delete']) {
+        schema[m] = async (path, opts) => {
+            if (strict && !opts.security) throw new Error(`${m.toUpperCase()} ${path} must declare security when securityHandlers are set - use [] for a public route`)
+            seen.push({ route: `${m.toUpperCase()} ${path}`, security: opts.security })
+        }
+    }
+    await mod.default(schema, { server: { api: 'https://tak.example:8443' }, pg: { execute: async () => [] }, models: {} })
+    return seen
+}
+
+for (const file of ROUTE_FILES) {
+    test(`${file}: every route declares security on CloudTAK 14.21.1+ (it refuses a route that has none)`, async () => {
+        globalThis.__authHasSecurity = true
+        const seen = await registerAll(file, { strict: true })
+        assert.ok(seen.length >= 6, `${file} registered its routes (${seen.length})`)
+        for (const r of seen) assert.deepEqual(r.security, [{ bearerAuth: [] }], `${r.route} declares the users-only security`)
+    })
+
+    test(`${file}: on a CloudTAK with no Auth.security, no route declares one (the old default applies)`, async () => {
+        globalThis.__authHasSecurity = false
+        const seen = await registerAll(file, { strict: false })
+        assert.ok(seen.length >= 6, `${file} registered its routes (${seen.length})`)
+        for (const r of seen) assert.equal(r.security, undefined, `${r.route} declares nothing`)
+    })
+}
 
 test('TAK-CAD: with no connection given, every route still uses the caller\'s own certificate (the way the plugin calls them)', async () => {
     const routes = await loadRoutes()
