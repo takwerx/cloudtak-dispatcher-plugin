@@ -9,7 +9,7 @@
     },
     "devDependencies": {
         "@eslint/js":                        "^10.0.1",
-        "@tak-ps/node-cot":                  "^12.3.0",
+        "@tak-ps/node-cot":                  "^14.70.0",
         "@tabler/icons-vue":                 "^3.60.0",
         "@typescript-eslint/eslint-plugin":  "^8.76.0",
         "@typescript-eslint/parser":         "^8.52.0",
