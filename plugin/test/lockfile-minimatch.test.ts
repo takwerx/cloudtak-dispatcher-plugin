@@ -30,7 +30,7 @@ test('the lockfile has no minimatch in the vulnerable range', () => {
 });
 
 test('package.json keeps the minimatch override', () => {
-    assert.equal(pkg.overrides?.minimatch, '^11.0.1');
+    assert.equal(pkg.overrides?.minimatch, '^11.0.25');
 });
 
 test('glob 10 (cannot run on minimatch 11) is not in the lockfile', () => {
@@ -64,9 +64,10 @@ test('glob is held at 14.0.6 or newer (alert 30, build-time package)', () => {
     }
 });
 
-test('minimatch is 11.0.8 or newer (alerts 33 and 35, build-time package)', () => {
+// Alert #37: minimatch 11.0.0 to 11.0.24 (fixed in 11.0.25; GHSA-p9q2-3w37-w9wr).
+test('minimatch is 11.0.25 or newer (alerts 33, 35 and 37, build-time package)', () => {
     for (const [path, p] of copiesOf('minimatch')) {
-        assert.ok(atLeast(p.version, [11, 0, 8]), `${path} is ${p.version}; needs 11.0.8 or newer`);
+        assert.ok(atLeast(p.version, [11, 0, 25]), `${path} is ${p.version}; needs 11.0.25 or newer`);
     }
 });
 
