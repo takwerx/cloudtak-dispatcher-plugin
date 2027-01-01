@@ -55,12 +55,11 @@ const atLeast = (v: string, min: [number, number, number]) => {
 const copiesOf = (name: string) => Object.entries<{ version: string }>(lock.packages)
     .filter(([path]) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`));
 
-test('glob is held at 14.0.6 or newer (alert 30, build-time package)', () => {
-    assert.equal(pkg.overrides?.glob, '^14.0.6');
-    const copies = copiesOf('glob');
-    assert.ok(copies.length > 0, 'no glob found in the lockfile; has the test lost its target?');
-    for (const [path, p] of copies) {
-        assert.ok(atLeast(p.version, [14, 0, 6]), `${path} is ${p.version}; needs 14.0.6 or newer`);
+// No copy at all passes: newer @tak-ps/node-cot releases no longer pull in glob.
+test('glob is 14.0.9 or newer, or absent (alerts 30, 38 and 39, build-time package)', () => {
+    assert.equal(pkg.overrides?.glob, '^14.0.9');
+    for (const [path, p] of copiesOf('glob')) {
+        assert.ok(atLeast(p.version, [14, 0, 9]), `${path} is ${p.version}; needs 14.0.9 or newer`);
     }
 });
 
